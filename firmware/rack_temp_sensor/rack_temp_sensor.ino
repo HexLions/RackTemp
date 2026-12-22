@@ -43,7 +43,7 @@
 // so you can quickly tell if the device is running the latest flashed version.
 // Also used for OTA auto-update: if the server offers a different one, the
 // device downloads it and flashes itself (see checkFirmwareUpdate below).
-#define FIRMWARE_VERSION "2026-08-31.3"
+#define FIRMWARE_VERSION "2026-12-22.1"
 
 // OTA auto-update fetches and flashes a .bin over HTTPS, checked against
 // the MD5 the server reports for it (HTTPUpdate.setMD5sum, see
@@ -121,6 +121,16 @@ String chipId() {
   char buf[17];
   snprintf(buf, sizeof(buf), "%016llX", mac);
   return String(buf);
+}
+
+// Short form for the setup access point and its page. getEfuseMac() stores
+// the first MAC byte lowest, so chipId() reads "0000" + the MAC reversed: its
+// last 6 digits are the vendor prefix, shared by many boards. Characters 4-11
+// hold the three device-specific bytes plus one vendor byte (8 characters
+// because a WPA2 password needs at least that many). The dashboard's
+// shortChipId() has to match.
+String shortChipId() {
+  return chipId().substring(4, 12);
 }
 
 // ---------- saved configuration (NVS) ----------
@@ -233,7 +243,7 @@ void handlePortalRoot() {
     PORTAL_STYLE
     "</head><body><div class='card'>"
     PORTAL_LOGO
-    "<p class='sub'>Sensor setup &mdash; chip " + chipId().substring(8) + "</p>"
+    "<p class='sub'>Sensor setup &mdash; chip " + shortChipId() + "</p>"
     "<form method='POST' action='/save'>"
     "<label>WiFi network</label>"
     "<select onchange=\"document.getElementById('ssid').value=this.value\">" + options + "</select>"
@@ -352,14 +362,11 @@ void runSetupPortal() {
   int found = WiFi.scanNetworks();
   Serial.printf("WiFi networks found: %d\n", found);
 
-  String apName = "RackTemp-" + chipId().substring(8);
-  // Not a strong secret — it's derived from the chip's own ID, printed right
-  // below on the same serial line anyone flashing/debugging the device
-  // already has access to. But an open AP meant anyone in WiFi range could
-  // join and reach the setup portal with zero barrier; this at least
-  // requires physical/serial access to the device to read the password,
-  // same bar as reopening the portal in the first place (hold BOOT).
-  String apPassword = chipId().substring(8);
+  String apName = "RackTemp-" + shortChipId();
+  // Not a secret: it's the suffix of the network name, so anyone in WiFi
+  // range who knows the scheme can join while the portal is open. It only
+  // keeps out devices that join open networks on their own.
+  String apPassword = shortChipId();
   WiFi.softAP(apName.c_str(), apPassword.c_str());
   IPAddress apIP = WiFi.softAPIP();
 
