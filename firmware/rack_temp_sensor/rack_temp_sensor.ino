@@ -107,6 +107,9 @@ bool portalActivitySeen = false;
 
 const unsigned long SEND_INTERVAL_MS = SEND_INTERVAL_SEC * 1000UL;
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000UL;
+// Seconds, not milliseconds: setHandshakeTimeout() multiplies its argument
+// by 1000 itself (NetworkClientSecure.cpp, core 3.3.12).
+const unsigned long TLS_HANDSHAKE_TIMEOUT_SEC = 15UL;
 
 String cfgSsid, cfgPassword, cfgServerHost, cfgApiKey, cfgCertFingerprint;
 
@@ -462,7 +465,7 @@ int connectSecure(const String &host, uint16_t port) {
   // send, not just fail fast. 15s is generous for a real handshake
   // against this server's self-signed cert on an ESP32-C3, nowhere near
   // 120s.
-  secureClient.setHandshakeTimeout(15000);
+  secureClient.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC);
   // setInsecure() skips CA-chain validation — required just to let the TLS
   // handshake complete at all against the server's self-signed certificate
   // (arduino-esp32 refuses to negotiate with neither a CA nor this flag set,
@@ -614,7 +617,7 @@ void checkFirmwareUpdate() {
   // is still content-authenticated by the MD5 check just above; this
   // only adds encryption in transit against passive packet capture, not
   // fingerprint pinning against an active MITM.
-  secureClient.setHandshakeTimeout(15000); // see connectSecure() - 120s default is too long to block loop() on
+  secureClient.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC); // see connectSecure() - 120s default is too long to block loop() on
   secureClient.setInsecure();
   t_httpUpdate_return ret = httpUpdate.update(secureClient, buildUrl(host, port, "/api/firmware/latest.bin"));
   if (ret != HTTP_UPDATE_OK) {
