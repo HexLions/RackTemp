@@ -168,6 +168,7 @@ String htmlEscape(const String &s) {
   String out = s;
   out.replace("&", "&amp;");
   out.replace("\"", "&quot;");
+  out.replace("'", "&#39;"); // the portal's attributes are single-quoted
   out.replace("<", "&lt;");
   out.replace(">", "&gt;");
   return out;
