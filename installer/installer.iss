@@ -102,6 +102,8 @@ Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp
 ; would be left behind under Program Files.
 [UninstallDelete]
 Type: files; Name: "{app}\backend\.env"
+; Written at runtime when Prisma loads prisma.config.ts.
+Type: filesandordirs; Name: "{app}\backend\node_modules\.cache"
 
 [Code]
 var
@@ -273,10 +275,17 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    // Before any file is removed: a running tray keeps its whole folder in
+    // use. [UninstallRun] then unregisters the service.
+    CloseTray;
+    StopService();
+    WaitForProgramFilesFree();
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RackTemp');
   end
   else if (CurUninstallStep = usPostUninstall) and DeleteDataOnUninstall then
   begin
     DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    // The tray's WebView2 profile (see InitializeWebViewAsync in MainForm.cs).
+    DelTree(ExpandConstant('{localappdata}\RackTemp'), True, True, True);
   end;
 end;
