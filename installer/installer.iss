@@ -196,17 +196,6 @@ begin
     Exec(ExpandConstant('{sys}\net.exe'), 'start RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-function GenerateRandomString(Len: Integer): String;
-var
-  Chars: String;
-  I: Integer;
-begin
-  Chars := 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  Result := '';
-  for I := 1 to Len do
-    Result := Result + Chars[Random(Length(Chars)) + 1];
-end;
-
 function Icacls(const Params: String): Boolean;
 var
   ResultCode: Integer;
@@ -257,7 +246,10 @@ begin
     Result := False;
 end;
 
-// Holds SESSION_SECRET, so only the service and administrators can read it.
+// No SESSION_SECRET: without one the backend generates its own and keeps it in
+// the data folder (services/sessionSecret.ts). Files from older versions still
+// have one and stay as they are, so nobody gets logged out, but only the
+// service and administrators can read them.
 procedure WriteEnvFileIfMissing;
 var
   EnvPath: String;
@@ -271,7 +263,6 @@ begin
     StringChangeEx(DataDir, '\', '/', True);
     Content := 'PORT=7431' + #13#10 +
       'DATABASE_URL=file:' + DataDir + '/db.sqlite' + #13#10 +
-      'SESSION_SECRET=' + GenerateRandomString(48) + #13#10 +
       'DEPLOY_TARGET=windows' + #13#10;
     SaveStringToFile(EnvPath, Content, False);
   end;
