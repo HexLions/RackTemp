@@ -106,6 +106,85 @@ Type: files; Name: "{app}\backend\.env"
 [Code]
 var
   DeleteDataOnUninstall: Boolean;
+  ServiceStoppedBySetup: Boolean;
+
+// The tray window hides instead of closing when asked nicely (see
+// OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
+// its WebView2 child processes.
+procedure CloseTray;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM RackTempTray.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// True if "net stop" stopped a running service. False also covers "not
+// installed" and "not running", which are both fine here.
+function StopService(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\net.exe'), 'stop RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    and (ResultCode = 0);
+end;
+
+// Windows refuses write access to the exe of a running process, so being able
+// to open it (nothing is written) means the process is really gone.
+function IsFileFree(const FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := True;
+  if not FileExists(FileName) then
+    exit;
+  try
+    Stream := TFileStream.Create(FileName, $0012); // fmOpenReadWrite or fmShareExclusive
+    Stream.Free;
+  except
+    Result := False;
+  end;
+end;
+
+// The processes can outlive the service's "stopped" state for a moment.
+function WaitForProgramFilesFree(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to 60 do
+  begin
+    if IsFileFree(ExpandConstant('{app}\nssm.exe')) and
+       IsFileFree(ExpandConstant('{app}\node\node.exe')) and
+       IsFileFree(ExpandConstant('{app}\tray\RackTempTray.exe')) then
+    begin
+      Result := True;
+      exit;
+    end;
+    Sleep(500);
+  end;
+end;
+
+// Installing over a running RackTemp can't replace nssm.exe, node.exe or the
+// tray: stop them first. The [Run] section starts the service again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  CloseTray;
+  if StopService() then
+    ServiceStoppedBySetup := True;
+  if not WaitForProgramFilesFree() then
+    Result := 'RackTemp is still running and could not be stopped. Stop the "RackTemp" service, close RackTemp from its tray icon, then run this setup again.';
+end;
+
+// Setup was cancelled or failed after PrepareToInstall: don't leave the
+// installed version stopped.
+procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
+begin
+  if ServiceStoppedBySetup then
+    Exec(ExpandConstant('{sys}\net.exe'), 'start RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
 
 function GenerateRandomString(Len: Integer): String;
 var
@@ -161,6 +240,8 @@ begin
   if CurStep = ssPostInstall then
   begin
     WriteEnvFileIfMissing;
+    // [Run] has already started the service again.
+    ServiceStoppedBySetup := False;
   end;
 end;
 
