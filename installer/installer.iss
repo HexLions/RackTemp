@@ -104,6 +104,9 @@ Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp
 Type: files; Name: "{app}\backend\.env"
 
 [Code]
+var
+  DeleteDataOnUninstall: Boolean;
+
 function GenerateRandomString(Len: Integer): String;
 var
   Chars: String;
@@ -161,15 +164,19 @@ begin
   end;
 end;
 
+// Asked before Inno's own "Are you sure you want to completely remove..."
+// question, so this only records the answer: the user can still cancel there.
+// The data is deleted in CurUninstallStepChanged, once the program is gone.
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
+  DeleteDataOnUninstall := False;
   if MsgBox('Do you want to keep the data (readings, sensors, thresholds, login) in ' + ExpandConstant('{commonappdata}') + '\RackTemp\data ?' + #13#10 + #13#10 +
      'Yes = keep the data (recommended, useful if you reinstall later).' + #13#10 +
      'No = delete everything along with the program.',
      mbConfirmation, MB_YESNO) = IDNO then
   begin
-    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    DeleteDataOnUninstall := True;
   end;
 end;
 
@@ -186,5 +193,9 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RackTemp');
+  end
+  else if (CurUninstallStep = usPostUninstall) and DeleteDataOnUninstall then
+  begin
+    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
   end;
 end;
