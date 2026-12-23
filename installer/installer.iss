@@ -66,8 +66,11 @@ Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; after [Run], so it's written here.
 Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
 
+; Permissions are set in LockDownDataFolder: the Permissions parameter can only
+; add access, not take away what a folder inherits or already has.
 [Dirs]
-Name: "{commonappdata}\RackTemp\data"; Permissions: users-modify
+Name: "{commonappdata}\RackTemp\data"
+Name: "{commonappdata}\RackTemp\setup"
 
 [Icons]
 Name: "{group}\RackTemp"; Filename: "{app}\tray\RackTempTray.exe"; IconFilename: "{app}\racktemp.ico"
@@ -113,6 +116,7 @@ Type: filesandordirs; Name: "{app}\backend\node_modules\.cache"
 var
   DeleteDataOnUninstall: Boolean;
   ServiceStoppedBySetup: Boolean;
+  PermissionsFailed: Boolean;
 
 // The tray window hides instead of closing when asked nicely (see
 // OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
@@ -203,6 +207,37 @@ begin
     Result := Result + Chars[Random(Length(Chars)) + 1];
 end;
 
+function Icacls(const Params: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    and (ResultCode = 0);
+  if not Result then
+    Log('icacls failed (exit code ' + IntToStr(ResultCode) + '): ' + Params);
+end;
+
+// Only the service (LocalSystem) and administrators may read the database,
+// the keys, the backups and the log. Versions up to 1.0.8 gave every local user
+// write access to the data folder, so this also cleans up existing installs:
+// owner and permissions of everything inside are reset, then inherited from
+// the top folder. SIDs instead of names because Windows translates the names:
+// S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators, S-1-5-32-545 = Users.
+function LockDownDataFolder(): Boolean;
+var
+  Root: String;
+begin
+  Root := ExpandConstant('{commonappdata}\RackTemp');
+  Result := ForceDirectories(Root + '\data') and ForceDirectories(Root + '\setup')
+    // /L: work on a link itself, never on what it points to.
+    and Icacls('"' + Root + '" /setowner *S-1-5-32-544 /T /L /Q')
+    and Icacls('"' + Root + '" /reset /L /Q')
+    and Icacls('"' + Root + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /L /Q')
+    and Icacls('"' + Root + '\*" /reset /T /L /Q')
+    // The setup token only, for the tray app.
+    and Icacls('"' + Root + '\setup" /grant:r *S-1-5-32-545:(OI)(CI)RX /L /Q');
+end;
+
 // Standard Microsoft detection: the WebView2 (Evergreen) runtime writes its
 // own version into one of these keys. If missing/empty/0.0.0.0, the
 // component isn't installed and needs to be downloaded before the tray
@@ -222,6 +257,7 @@ begin
     Result := False;
 end;
 
+// Holds SESSION_SECRET, so only the service and administrators can read it.
 procedure WriteEnvFileIfMissing;
 var
   EnvPath: String;
@@ -239,14 +275,25 @@ begin
       'DEPLOY_TARGET=windows' + #13#10;
     SaveStringToFile(EnvPath, Content, False);
   end;
+  if not Icacls('"' + EnvPath + '" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F /Q') then
+    PermissionsFailed := True;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssInstall then
+  begin
+    // Before any file is copied, while the service is stopped.
+    if not LockDownDataFolder() then
+      PermissionsFailed := True;
+  end
+  else if CurStep = ssPostInstall then
   begin
     // [Run] has already started the service again.
     ServiceStoppedBySetup := False;
+    if PermissionsFailed then
+      SuppressibleMsgBox('RackTemp is installed, but the permissions of its data could not be restricted: other users of this PC may be able to read ' + ExpandConstant('{commonappdata}') + '\RackTemp.',
+        mbError, MB_OK, IDOK);
   end;
 end;
 
