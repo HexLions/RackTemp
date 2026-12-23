@@ -62,7 +62,9 @@ Name: "autostart"; Description: "Start RackTemp (window/tray) automatically when
 [Files]
 Source: "{#StagedApp}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion
+; .env has to exist before [Run] starts the service, and ssPostInstall comes
+; after [Run], so it's written here.
+Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
 
 [Dirs]
 Name: "{commonappdata}\RackTemp\data"; Permissions: users-modify
@@ -86,6 +88,8 @@ Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Description ""RackTemp - r
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Start SERVICE_AUTO_START"; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStdout ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStderr ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
+; netsh adds a second identical rule on every upgrade unless the old one goes first.
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""RackTemp"" dir=in action=allow protocol=TCP localport=7431"; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "start RackTemp"; Flags: runhidden; StatusMsg: "Starting the RackTemp service..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile '{tmp}\MicrosoftEdgeWebView2Setup.exe'; Start-Process -FilePath '{tmp}\MicrosoftEdgeWebView2Setup.exe' -ArgumentList '/silent /install' -Wait"""; StatusMsg: "Installing Microsoft Edge WebView2 (needed by the RackTemp window)..."; Flags: runhidden; Check: WebView2Missing
@@ -96,14 +100,98 @@ Filename: "{app}\nssm.exe"; Parameters: "stop RackTemp"; Flags: runhidden; RunOn
 Filename: "{app}\nssm.exe"; Parameters: "remove RackTemp confirm"; Flags: runhidden; RunOnceId: "RemoveRackTemp"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 
-; backend\.env is written dynamically after install (WriteEnvFileIfMissing
+; backend\.env is written dynamically during install (WriteEnvFileIfMissing
 ; below), so it's never in [Files] and Inno's uninstaller doesn't know about
 ; it on its own — without this it (and the now-non-empty backend\ folder)
 ; would be left behind under Program Files.
 [UninstallDelete]
 Type: files; Name: "{app}\backend\.env"
+; Written at runtime when Prisma loads prisma.config.ts.
+Type: filesandordirs; Name: "{app}\backend\node_modules\.cache"
 
 [Code]
+var
+  DeleteDataOnUninstall: Boolean;
+  ServiceStoppedBySetup: Boolean;
+
+// The tray window hides instead of closing when asked nicely (see
+// OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
+// its WebView2 child processes.
+procedure CloseTray;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM RackTempTray.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// True if "net stop" stopped a running service. False also covers "not
+// installed" and "not running", which are both fine here.
+function StopService(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\net.exe'), 'stop RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    and (ResultCode = 0);
+end;
+
+// Windows refuses write access to the exe of a running process, so being able
+// to open it (nothing is written) means the process is really gone.
+function IsFileFree(const FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := True;
+  if not FileExists(FileName) then
+    exit;
+  try
+    Stream := TFileStream.Create(FileName, $0012); // fmOpenReadWrite or fmShareExclusive
+    Stream.Free;
+  except
+    Result := False;
+  end;
+end;
+
+// The processes can outlive the service's "stopped" state for a moment.
+function WaitForProgramFilesFree(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to 60 do
+  begin
+    if IsFileFree(ExpandConstant('{app}\nssm.exe')) and
+       IsFileFree(ExpandConstant('{app}\node\node.exe')) and
+       IsFileFree(ExpandConstant('{app}\tray\RackTempTray.exe')) then
+    begin
+      Result := True;
+      exit;
+    end;
+    Sleep(500);
+  end;
+end;
+
+// Installing over a running RackTemp can't replace nssm.exe, node.exe or the
+// tray: stop them first. The [Run] section starts the service again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  CloseTray;
+  if StopService() then
+    ServiceStoppedBySetup := True;
+  if not WaitForProgramFilesFree() then
+    Result := 'RackTemp is still running and could not be stopped. Stop the "RackTemp" service, close RackTemp from its tray icon, then run this setup again.';
+end;
+
+// Setup was cancelled or failed after PrepareToInstall: don't leave the
+// installed version stopped.
+procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
+begin
+  if ServiceStoppedBySetup then
+    Exec(ExpandConstant('{sys}\net.exe'), 'start RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 function GenerateRandomString(Len: Integer): String;
 var
   Chars: String;
@@ -157,19 +245,24 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    WriteEnvFileIfMissing;
+    // [Run] has already started the service again.
+    ServiceStoppedBySetup := False;
   end;
 end;
 
+// Asked before Inno's own "Are you sure you want to completely remove..."
+// question, so this only records the answer: the user can still cancel there.
+// The data is deleted in CurUninstallStepChanged, once the program is gone.
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
+  DeleteDataOnUninstall := False;
   if MsgBox('Do you want to keep the data (readings, sensors, thresholds, login) in ' + ExpandConstant('{commonappdata}') + '\RackTemp\data ?' + #13#10 + #13#10 +
      'Yes = keep the data (recommended, useful if you reinstall later).' + #13#10 +
      'No = delete everything along with the program.',
      mbConfirmation, MB_YESNO) = IDNO then
   begin
-    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    DeleteDataOnUninstall := True;
   end;
 end;
 
@@ -185,6 +278,17 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    // Before any file is removed: a running tray keeps its whole folder in
+    // use. [UninstallRun] then unregisters the service.
+    CloseTray;
+    StopService();
+    WaitForProgramFilesFree();
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RackTemp');
+  end
+  else if (CurUninstallStep = usPostUninstall) and DeleteDataOnUninstall then
+  begin
+    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    // The tray's WebView2 profile (see InitializeWebViewAsync in MainForm.cs).
+    DelTree(ExpandConstant('{localappdata}\RackTemp'), True, True, True);
   end;
 end;
