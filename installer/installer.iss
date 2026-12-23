@@ -62,7 +62,9 @@ Name: "autostart"; Description: "Start RackTemp (window/tray) automatically when
 [Files]
 Source: "{#StagedApp}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion
+; .env has to exist before [Run] starts the service, and ssPostInstall comes
+; after [Run], so it's written here.
+Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
 
 [Dirs]
 Name: "{commonappdata}\RackTemp\data"; Permissions: users-modify
@@ -96,7 +98,7 @@ Filename: "{app}\nssm.exe"; Parameters: "stop RackTemp"; Flags: runhidden; RunOn
 Filename: "{app}\nssm.exe"; Parameters: "remove RackTemp confirm"; Flags: runhidden; RunOnceId: "RemoveRackTemp"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 
-; backend\.env is written dynamically after install (WriteEnvFileIfMissing
+; backend\.env is written dynamically during install (WriteEnvFileIfMissing
 ; below), so it's never in [Files] and Inno's uninstaller doesn't know about
 ; it on its own — without this it (and the now-non-empty backend\ folder)
 ; would be left behind under Program Files.
@@ -241,7 +243,6 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    WriteEnvFileIfMissing;
     // [Run] has already started the service again.
     ServiceStoppedBySetup := False;
   end;
