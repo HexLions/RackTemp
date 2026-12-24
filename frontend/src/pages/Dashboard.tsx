@@ -5,6 +5,7 @@ import Sparkline from "../components/Sparkline";
 import ThermometerIcon from "../components/ThermometerIcon";
 import WifiSignalIcon from "../components/WifiSignalIcon";
 import { useAuth } from "../api/AuthContext";
+import { shortChipId } from "../utils/chipId";
 
 type Status = "ok" | "warn" | "crit" | "offline" | "pending";
 
@@ -104,7 +105,7 @@ export default function Dashboard() {
   }
 
   function startFromDiscovered(device: DiscoveredDevice) {
-    setName(`Sensor ${device.chipId.slice(-6)}`);
+    setName(`Sensor ${shortChipId(device.chipId)}`);
     setStaticIp(device.ip ?? "");
     setPendingChipId(device.chipId);
     setShowAdd(true);
@@ -184,7 +185,7 @@ export default function Dashboard() {
                 <div key={d.id} style={{ borderTop: "1px solid var(--line)", paddingTop: 10, marginTop: 10 }}>
                   <div className="row-actions" style={{ justifyContent: "space-between" }}>
                     <span className="mono small">
-                      chip {d.chipId.slice(-8)} {d.ip && `· ${d.ip}`} · last seen {timeAgo(d.lastSeenAt)}
+                      chip {shortChipId(d.chipId)} {d.ip && `· ${d.ip}`} · last seen {timeAgo(d.lastSeenAt)}
                     </span>
                     <span className="row-actions">
                       <button type="button" className="btn-link" onClick={() => startFromDiscovered(d)}>
