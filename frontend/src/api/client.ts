@@ -106,6 +106,7 @@ export interface NotificationConfig {
   telegramEnabled: boolean;
   telegramToken: string | null;
   telegramChatId: string | null;
+  unreadableSecrets: ("smtpPass" | "telegramToken" | "graphClientSecret")[];
 }
 
 export interface DiscoveredDevice {

@@ -3,6 +3,7 @@ import { Api as TelegramApi } from "node-telegram-bot-api";
 import { prisma } from "../db";
 import { sendGraphMail } from "./graphMailer";
 import { decryptField } from "./fieldEncryption";
+import { NotificationSecret, unreadableSecrets } from "./notificationSecrets";
 
 // Single choke point every consumer below (and sendGraphMail, which
 // receives this same object) goes through — decrypting here once means
@@ -11,12 +12,30 @@ import { decryptField } from "./fieldEncryption";
 async function getConfig() {
   const cfg = await prisma.notificationConfig.findUnique({ where: { id: 1 } });
   if (!cfg) return cfg;
+  // One unreadable secret must not take the other channel down with it, so
+  // it only becomes an error in assertReadable(), when it's needed.
+  const unreadable = unreadableSecrets(cfg);
+  const read = (field: NotificationSecret) => (unreadable.includes(field) ? null : decryptField(cfg[field]));
   return {
     ...cfg,
-    smtpPass: decryptField(cfg.smtpPass),
-    telegramToken: decryptField(cfg.telegramToken),
-    graphClientSecret: decryptField(cfg.graphClientSecret),
+    smtpPass: read("smtpPass"),
+    telegramToken: read("telegramToken"),
+    graphClientSecret: read("graphClientSecret"),
+    unreadable,
   };
+}
+
+const SECRET_LABEL: Record<NotificationSecret, string> = {
+  smtpPass: "SMTP password",
+  telegramToken: "Telegram bot token",
+  graphClientSecret: "Microsoft Graph client secret",
+};
+
+function assertReadable(cfg: { unreadable: NotificationSecret[] }, field: NotificationSecret) {
+  if (!cfg.unreadable.includes(field)) return;
+  throw new Error(
+    `The saved ${SECRET_LABEL[field]} can't be decrypted with this server's field-encryption-key file - enter it again in Settings > Notifications.`
+  );
 }
 
 export async function sendEmail(
@@ -26,6 +45,7 @@ export async function sendEmail(
 ) {
   const cfg = await getConfig();
   if (!cfg?.smtpEnabled || !cfg.smtpTo) return false;
+  assertReadable(cfg, cfg.emailProvider === "graph" ? "graphClientSecret" : "smtpPass");
 
   if (cfg.emailProvider === "graph") {
     return sendGraphMail(cfg, cfg.smtpTo, subject, text, attachments);
@@ -74,6 +94,7 @@ export async function sendTestEmail(): Promise<string> {
   if (!cfg.smtpTo) {
     throw new Error('No "To" address configured - fill it in and Save first.');
   }
+  assertReadable(cfg, cfg.emailProvider === "graph" ? "graphClientSecret" : "smtpPass");
 
   if (cfg.emailProvider === "graph") {
     const sent = await sendGraphMail(cfg, cfg.smtpTo, "Rack Temp Monitor - Test", "SMTP test message succeeded.");
@@ -109,7 +130,9 @@ export async function sendTestEmail(): Promise<string> {
 
 export async function sendTelegram(text: string) {
   const cfg = await getConfig();
-  if (!cfg?.telegramEnabled || !cfg.telegramToken || !cfg.telegramChatId) return;
+  if (!cfg?.telegramEnabled) return;
+  assertReadable(cfg, "telegramToken");
+  if (!cfg.telegramToken || !cfg.telegramChatId) return;
 
   // node-telegram-bot-api v2 is a from-scratch rewrite (no v1 compat) — the
   // old TelegramBot(token, {polling:false}) constructor no longer exists.

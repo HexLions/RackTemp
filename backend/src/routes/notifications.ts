@@ -5,6 +5,8 @@ import { prisma } from "../db";
 import { requireAuth } from "../middleware/auth";
 import { sendTestEmail, sendTelegram } from "../services/notifier";
 import { encryptField, decryptField } from "../services/fieldEncryption";
+import { NotificationSecret, unreadableSecrets } from "../services/notificationSecrets";
+import type { NotificationConfig } from "../generated/prisma/client";
 
 export const notificationsRouter = Router();
 notificationsRouter.use(ah(requireAuth));
@@ -14,18 +16,28 @@ function mask(secret: string | null | undefined) {
   return secret.length <= 4 ? "****" : `${secret.slice(0, 2)}****${secret.slice(-2)}`;
 }
 
+// A secret this server can't decrypt is shown as the bare placeholder: the
+// page still opens, and saving it back leaves the stored value alone, so
+// putting the right key file in place later still recovers it.
+function toResponse(cfg: NotificationConfig) {
+  const unreadable = unreadableSecrets(cfg);
+  const shown = (field: NotificationSecret) => (unreadable.includes(field) ? "****" : mask(decryptField(cfg[field])));
+  return {
+    ...cfg,
+    smtpPass: shown("smtpPass"),
+    telegramToken: shown("telegramToken"),
+    graphClientSecret: shown("graphClientSecret"),
+    unreadableSecrets: unreadable,
+  };
+}
+
 notificationsRouter.get("/config", ah(async (_req, res) => {
   const cfg = await prisma.notificationConfig.upsert({
     where: { id: 1 },
     update: {},
     create: { id: 1 },
   });
-  res.json({
-    ...cfg,
-    smtpPass: mask(decryptField(cfg.smtpPass)),
-    telegramToken: mask(decryptField(cfg.telegramToken)),
-    graphClientSecret: mask(decryptField(cfg.graphClientSecret)),
-  });
+  res.json(toResponse(cfg));
 }));
 
 const configSchema = z.object({
@@ -69,12 +81,7 @@ notificationsRouter.put("/config", ah(async (req, res) => {
     update: data,
     create: { id: 1, ...data },
   });
-  res.json({
-    ...cfg,
-    smtpPass: mask(decryptField(cfg.smtpPass)),
-    telegramToken: mask(decryptField(cfg.telegramToken)),
-    graphClientSecret: mask(decryptField(cfg.graphClientSecret)),
-  });
+  res.json(toResponse(cfg));
 }));
 
 notificationsRouter.get("/log", ah(async (req, res) => {
