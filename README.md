@@ -494,7 +494,22 @@ password-reset-poisoning attack). Set the optional `PUBLIC_URL` environment vari
 A **brand new install** — one that still has the default `admin`/`admin` login — offers a choice
 on first login: set everything up from scratch, or upload a `.sqlite` backup taken from another
 RackTemp instance to restore sensors, thresholds, notification settings and the real
-username/password in one step, skipping setup entirely.
+username/password in one step, skipping setup entirely. A damaged file is refused.
+
+**Keep the encryption key too.** The backup doesn't include the `field-encryption-key` file, which
+decrypts the MFA secret and the SMTP/Telegram/Graph credentials. Copy it once from the data folder and
+store it separately from the backups:
+
+| Install | Data folder |
+|---|---|
+| Docker | `/app/backend/data` in the container (the `rack-temp-data` volume) |
+| Linux | `/var/lib/racktemp/data` |
+| Windows | `C:\ProgramData\RackTemp\data` |
+
+When restoring on another server, copy the file into its data folder, readable by the user RackTemp runs
+as (Linux: `chown racktemp:racktemp`, Docker: `chown node:node`), and restart RackTemp. Without it
+everything else is restored, but two-factor codes are not accepted (reset the password with your
+recovery key, which also turns MFA off) and the notification credentials have to be entered again.
 
 ---
 
