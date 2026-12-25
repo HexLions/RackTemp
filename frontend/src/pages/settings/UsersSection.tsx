@@ -1,8 +1,12 @@
-import { FormEvent, useEffect, useState } from "react";
-import { api, ApiError, ViewerUser } from "../../api/client";
+import { FormEvent, useState } from "react";
+import { api, errorMessage, ViewerUser } from "../../api/client";
+import LoadStatus from "../../components/LoadStatus";
+import { useAction } from "../../hooks/useAction";
+import { useApi } from "../../hooks/useApi";
 
 export default function UsersSection() {
-  const [viewers, setViewers] = useState<ViewerUser[] | null>(null);
+  const { data: viewers, error: loadError, reload: load } = useApi<ViewerUser[]>("/auth/viewers");
+  const removing = useAction();
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [creating, setCreating] = useState(false);
@@ -11,12 +15,6 @@ export default function UsersSection() {
   const [resetPassword, setResetPassword] = useState("");
   const [resetError, setResetError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  function load() {
-    api.get<ViewerUser[]>("/auth/viewers").then(setViewers);
-  }
-
-  useEffect(load, []);
 
   async function createViewer(e: FormEvent) {
     e.preventDefault();
@@ -28,7 +26,7 @@ export default function UsersSection() {
       setNewPassword("");
       load();
     } catch (err) {
-      setCreateError(err instanceof ApiError ? err.message : "Network error");
+      setCreateError(errorMessage(err));
     } finally {
       setCreating(false);
     }
@@ -44,7 +42,7 @@ export default function UsersSection() {
       setResetTarget(null);
       setResetPassword("");
     } catch (err) {
-      setResetError(err instanceof ApiError ? err.message : "Network error");
+      setResetError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -52,16 +50,11 @@ export default function UsersSection() {
 
   async function remove(viewer: ViewerUser) {
     if (!confirm(`Delete viewer account "${viewer.username}"? This can't be undone.`)) return;
-    setBusy(true);
-    try {
-      await api.delete(`/auth/viewers/${viewer.id}`);
-      load();
-    } finally {
-      setBusy(false);
-    }
+    await api.delete(`/auth/viewers/${viewer.id}`);
+    load();
   }
 
-  if (!viewers) return <div className="center-screen">Loading…</div>;
+  if (!viewers) return <LoadStatus error={loadError} onRetry={load} />;
 
   return (
     <>
@@ -75,7 +68,10 @@ export default function UsersSection() {
           password, reset it below.
         </p>
 
-        {viewers.length === 0 ? (
+        {removing.error && <div className="error" role="alert">{removing.error}</div>}
+        {loadError ? (
+          <LoadStatus inline error={loadError} onRetry={load} />
+        ) : viewers.length === 0 ? (
           <p className="muted">No viewer accounts yet.</p>
         ) : (
           <div className="stack-tight">
@@ -97,7 +93,7 @@ export default function UsersSection() {
                   >
                     Reset password
                   </button>
-                  <button type="button" className="btn-link" disabled={busy} onClick={() => remove(v)}>
+                  <button type="button" className="btn-link" disabled={removing.busy} onClick={() => removing.run(() => remove(v))}>
                     Delete
                   </button>
                 </div>

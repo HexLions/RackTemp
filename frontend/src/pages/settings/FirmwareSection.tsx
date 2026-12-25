@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, ApiError, FirmwareRelease } from "../../api/client";
+import { api, errorMessage, FirmwareRelease, send } from "../../api/client";
 
 export default function FirmwareSection() {
   const [firmware, setFirmware] = useState<FirmwareRelease | null>(null);
@@ -28,11 +28,7 @@ export default function FirmwareSection() {
       form.append("version", fwVersion.trim());
       form.append("notes", fwNotes.trim());
       form.append("firmware", file);
-      const res = await fetch("/api/firmware", { method: "POST", credentials: "include", body: form });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new ApiError(res.status, body.error ?? res.statusText);
-      }
+      const res = await send("/firmware", { method: "POST", body: form });
       const release = await res.json();
       setFirmware(release);
       setFwVersion("");
@@ -40,7 +36,7 @@ export default function FirmwareSection() {
       if (fileInput.current) fileInput.current.value = "";
       setFwMsg({ ok: true, text: "Firmware uploaded." });
     } catch (err) {
-      setFwMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
+      setFwMsg({ ok: false, text: errorMessage(err) });
     } finally {
       setFwBusy(false);
     }

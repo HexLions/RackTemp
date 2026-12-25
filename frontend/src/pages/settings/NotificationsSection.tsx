@@ -1,5 +1,8 @@
-import { FormEvent, useEffect, useState } from "react";
-import { api, NotificationConfig, NotificationLogEntry, ApiError } from "../../api/client";
+import { FormEvent, useState } from "react";
+import { api, NotificationConfig, NotificationLogEntry, errorMessage } from "../../api/client";
+import LoadStatus from "../../components/LoadStatus";
+import { useAction } from "../../hooks/useAction";
+import { useApi } from "../../hooks/useApi";
 
 function timeAgo(iso: string) {
   const sec = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -38,23 +41,30 @@ const SECRET_LABEL: Record<NotificationConfig["unreadableSecrets"][number], stri
 };
 
 export default function NotificationsSection() {
-  const [cfg, setCfg] = useState<NotificationConfig | null>(null);
+  const { data: cfg, setData: setCfg, error: loadError, reload } = useApi<NotificationConfig>("/notifications/config");
+  const { data: log, error: logError, reload: reloadLog } = useApi<NotificationLogEntry[]>("/notifications/log?limit=100");
   const [saved, setSaved] = useState(false);
+  // Both forms save the same config; the outcome belongs next to the button
+  // that was pressed.
+  const [savedFrom, setSavedFrom] = useState<"smtp" | "telegram">("smtp");
+  const saving = useAction();
   const [testMsg, setTestMsg] = useState<{ channel: string; ok: boolean; text: string } | null>(null);
-  const [log, setLog] = useState<NotificationLogEntry[] | null>(null);
 
-  useEffect(() => {
-    api.get<NotificationConfig>("/notifications/config").then(setCfg);
-    api.get<NotificationLogEntry[]>("/notifications/log?limit=100").then(setLog);
-  }, []);
-
-  async function save(e: FormEvent) {
+  function save(e: FormEvent, from: "smtp" | "telegram") {
     e.preventDefault();
     if (!cfg) return;
-    const updated = await api.put<NotificationConfig>("/notifications/config", cfg);
-    setCfg(updated);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setSavedFrom(from);
+    saving.run(async () => {
+      setCfg(await api.put<NotificationConfig>("/notifications/config", cfg));
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    });
+  }
+
+  function saveOutcome(form: "smtp" | "telegram") {
+    if (form !== savedFrom) return null;
+    if (saving.error) return <div className="error" role="alert">Not saved: {saving.error}</div>;
+    return saved ? <span className="success-text"> ✓ saved</span> : null;
   }
 
   async function test(channel: "smtp" | "telegram") {
@@ -73,11 +83,11 @@ export default function NotificationsSection() {
         text: res.detail ? `Accepted for delivery. ${res.detail}` : "Test message sent.",
       });
     } catch (err) {
-      setTestMsg({ channel, ok: false, text: err instanceof ApiError ? err.message : "Error" });
+      setTestMsg({ channel, ok: false, text: errorMessage(err) });
     }
   }
 
-  if (!cfg) return <div className="center-screen">Loading…</div>;
+  if (!cfg) return <LoadStatus error={loadError} onRetry={reload} />;
 
   return (
     <>
@@ -90,7 +100,7 @@ export default function NotificationsSection() {
           </div>
         </div>
       )}
-      <form className="card" onSubmit={save}>
+      <form className="card" onSubmit={(e) => save(e, "smtp")}>
         <h2>
           Email (SMTP)
           <span className={`chip ${cfg.smtpEnabled ? "chip-ok" : "chip-offline"}`}>
@@ -233,18 +243,18 @@ export default function NotificationsSection() {
           </>
         )}
         <div className="row-actions">
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary" type="submit" disabled={saving.busy}>
             Save
           </button>
           <button type="button" className="btn-link" onClick={() => test("smtp")}>
             Send test
           </button>
         </div>
-        {saved && <span className="success-text"> ✓ saved</span>}
+        {saveOutcome("smtp")}
         {testMsg?.channel === "smtp" && <div className={testMsg.ok ? "success-text" : "error"}>{testMsg.text}</div>}
       </form>
 
-      <form className="card" onSubmit={save}>
+      <form className="card" onSubmit={(e) => save(e, "telegram")}>
         <h2>
           Telegram
           <span className={`chip ${cfg.telegramEnabled ? "chip-ok" : "chip-offline"}`}>
@@ -282,20 +292,21 @@ export default function NotificationsSection() {
           the Chat ID (e.g. with @userinfobot or the <code>getUpdates</code> API).
         </p>
         <div className="row-actions">
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary" type="submit" disabled={saving.busy}>
             Save
           </button>
           <button type="button" className="btn-link" onClick={() => test("telegram")}>
             Send test
           </button>
         </div>
+        {saveOutcome("telegram")}
         {testMsg?.channel === "telegram" && <div className={testMsg.ok ? "success-text" : "error"}>{testMsg.text}</div>}
       </form>
 
       <div className="card">
         <h2>Alert history</h2>
         {!log ? (
-          <p className="muted">Loading…</p>
+          <LoadStatus inline error={logError} onRetry={reloadLog} />
         ) : log.length === 0 ? (
           <p className="muted">No alerts sent so far.</p>
         ) : (

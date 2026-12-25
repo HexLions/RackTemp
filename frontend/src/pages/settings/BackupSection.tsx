@@ -1,5 +1,8 @@
-import { FormEvent, useEffect, useState } from "react";
-import { api, ApiError, BackupFileInfo, BackupSettings } from "../../api/client";
+import { FormEvent, useState } from "react";
+import { api, errorMessage, BackupFileInfo, BackupSettings, send } from "../../api/client";
+import LoadStatus from "../../components/LoadStatus";
+import { useAction } from "../../hooks/useAction";
+import { useApi } from "../../hooks/useApi";
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -8,9 +11,10 @@ function formatSize(bytes: number) {
 }
 
 export default function BackupSection() {
-  const [cfg, setCfg] = useState<BackupSettings | null>(null);
+  const { data: cfg, setData: setCfg, error: cfgError, reload: reloadCfg } = useApi<BackupSettings>("/system/backup-settings");
+  const { data: files, error: filesError, reload: loadFiles } = useApi<BackupFileInfo[]>("/system/backups");
+  const saving = useAction();
   const [saved, setSaved] = useState(false);
-  const [files, setFiles] = useState<BackupFileInfo[] | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   const [runMsg, setRunMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloadBusy, setDownloadBusy] = useState(false);
@@ -23,8 +27,7 @@ export default function BackupSection() {
     setDownloadBusy(true);
     setDownloadError(null);
     try {
-      const res = await fetch("/api/system/backup", { method: "POST", credentials: "include" });
-      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const res = await send("/system/backup", { method: "POST" });
       const disposition = res.headers.get("Content-Disposition") ?? "";
       const match = disposition.match(/filename="([^"]+)"/);
       const filename = match?.[1] ?? "racktemp-backup.sqlite";
@@ -36,23 +39,13 @@ export default function BackupSection() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : "Network error");
+      setDownloadError(errorMessage(err));
     } finally {
       setDownloadBusy(false);
     }
   }
 
-  function loadFiles() {
-    api.get<BackupFileInfo[]>("/system/backups").then(setFiles);
-  }
-
-  useEffect(() => {
-    api.get<BackupSettings>("/system/backup-settings").then(setCfg);
-    loadFiles();
-  }, []);
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function save() {
     if (!cfg) return;
     const updated = await api.put<BackupSettings>("/system/backup-settings", cfg);
     setCfg(updated);
@@ -72,7 +65,7 @@ export default function BackupSection() {
       );
       loadFiles();
     } catch (err) {
-      setRunMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
+      setRunMsg({ ok: false, text: errorMessage(err) });
     } finally {
       setRunBusy(false);
     }
@@ -98,8 +91,19 @@ export default function BackupSection() {
         {downloadError && <div className="error">{downloadError}</div>}
       </div>
 
-      {cfg && (
-        <form className="card" onSubmit={save}>
+      {!cfg ? (
+        <div className="card">
+          <h2>Scheduled automatic backup</h2>
+          <LoadStatus inline error={cfgError} onRetry={reloadCfg} />
+        </div>
+      ) : (
+        <form
+          className="card"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            saving.run(save);
+          }}
+        >
           <h2>Scheduled automatic backup</h2>
           <p className="hint" style={{ marginTop: -4 }}>
             Creates periodic copies in the server's data folder. You can also have them sent via email (uses
@@ -152,13 +156,14 @@ export default function BackupSection() {
             <p className="hint">Last automatic backup: {new Date(cfg.lastBackupAt).toLocaleString("it-IT")}</p>
           )}
           <div className="row-actions">
-            <button className="btn-primary" type="submit">
+            <button className="btn-primary" type="submit" disabled={saving.busy}>
               Save
             </button>
             <button type="button" className="btn-ghost" onClick={() => runNow(cfg.emailOnBackup)} disabled={runBusy}>
               {runBusy ? "Creating…" : "Backup now"}
             </button>
             {saved && <span className="success-text">✓ saved</span>}
+            {saving.error && <span className="error" role="alert">Not saved: {saving.error}</span>}
             {runMsg && <span className={runMsg.ok ? "success-text" : "error"}>{runMsg.text}</span>}
           </div>
         </form>
@@ -166,15 +171,15 @@ export default function BackupSection() {
 
       <div className="card">
         <h2>Saved backups</h2>
-        {!files ? (
-          <p className="muted">Loading…</p>
+        {!files || filesError ? (
+          <LoadStatus inline error={filesError} onRetry={loadFiles} />
         ) : files.length === 0 ? (
           <p className="muted">No backups yet — enable the automatic one above or download a manual one.</p>
         ) : (
           <div className="stack-tight">
             {files.map((f) => (
               <div key={f.name} className="row-actions" style={{ justifyContent: "space-between" }}>
-                <span className="mono small">{f.name}</span>
+                <span className="mono small break-anywhere">{f.name}</span>
                 <span className="muted small" style={{ whiteSpace: "nowrap" }}>
                   {formatSize(f.size)} — {new Date(f.createdAt).toLocaleString("it-IT")}
                 </span>

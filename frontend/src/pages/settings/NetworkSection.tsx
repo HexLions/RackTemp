@@ -1,35 +1,32 @@
-import { useEffect, useState } from "react";
-import { api, ApiError, HttpsSettings, NetworkInfo } from "../../api/client";
+import { useState } from "react";
+import { api, errorMessage, HttpsSettings, NetworkInfo } from "../../api/client";
 import CopyField from "../../components/CopyField";
+import LoadStatus from "../../components/LoadStatus";
+import { useApi } from "../../hooks/useApi";
 
 export default function NetworkSection() {
-  const [settings, setSettings] = useState<HttpsSettings | null>(null);
-  const [network, setNetwork] = useState<NetworkInfo | null>(null);
+  const https = useApi<HttpsSettings>("/system/https-settings");
+  const net = useApi<NetworkInfo>("/system/network-info");
+  const settings = https.data;
+  const network = net.data;
   const [regenerating, setRegenerating] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  function load() {
-    api.get<HttpsSettings>("/system/https-settings").then(setSettings);
-    api.get<NetworkInfo>("/system/network-info").then(setNetwork);
-  }
-
-  useEffect(load, []);
 
   async function regenerateCert() {
     setRegenerating(true);
     setMsg(null);
     try {
       await api.post("/system/https-settings/regenerate-cert");
-      load();
+      https.reload();
       setMsg({ ok: true, text: "New certificate generated. Restart the app to start serving it." });
     } catch (err) {
-      setMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
+      setMsg({ ok: false, text: errorMessage(err) });
     } finally {
       setRegenerating(false);
     }
   }
 
-  if (!settings) return <p className="muted">Loading…</p>;
+  if (!settings) return <LoadStatus inline error={https.error} onRetry={https.reload} />;
 
   return (
     <>
@@ -41,10 +38,12 @@ export default function NetworkSection() {
           you're browsing from itself (the Windows tray app in particular always shows "localhost"
           in its own window, regardless of which machine the server actually runs on).
         </p>
-        {network && network.ips.length > 0 ? (
+        {!network ? (
+          <LoadStatus inline error={net.error} onRetry={net.reload} />
+        ) : network.ips.length > 0 ? (
           network.ips.map((ip) => <CopyField key={ip} label="Address" value={`https://${ip}:${network.port}`} />)
         ) : (
-          <p className="hint">{network ? "No LAN address detected on this machine." : "Loading…"}</p>
+          <p className="hint">No LAN address detected on this machine.</p>
         )}
       </div>
 
@@ -64,7 +63,7 @@ export default function NetworkSection() {
           <p className="hint" style={{ marginTop: 12 }}>
             Certificate generated {new Date(settings.cert.generatedAt!).toLocaleString("it-IT")}.
             <br />
-            <span className="mono small">{settings.cert.fingerprint}</span>
+            <span className="mono small break-anywhere">{settings.cert.fingerprint}</span>
           </p>
         )}
 

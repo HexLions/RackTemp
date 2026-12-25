@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { api, ApiError } from "../../api/client";
+import { api, errorMessage } from "../../api/client";
 import WindowsAppCard from "./WindowsAppCard";
 import MfaCard from "./MfaCard";
 import AuditLogCard from "./AuditLogCard";
@@ -29,7 +29,7 @@ export default function AccountSection() {
       setRecoveryKey(res.recoveryKey);
       setRecoveryPassword("");
     } catch (err) {
-      setRecoveryError(err instanceof ApiError ? err.message : "Network error");
+      setRecoveryError(errorMessage(err));
     } finally {
       setRecoveryBusy(false);
     }
@@ -53,7 +53,7 @@ export default function AccountSection() {
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
