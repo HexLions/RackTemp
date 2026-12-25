@@ -28,6 +28,7 @@ import { resolveTlsCert } from "./services/tls";
 import { writeSetupTokenFile, clearSetupTokenFile } from "./services/setupTokenFile";
 import { initWs } from "./ws";
 import { applyRateLimits } from "./rateLimits";
+import { handleShutdownSignals } from "./shutdown";
 import { errorHandler } from "./middleware/errorHandler";
 
 const PORT = Number(process.env.PORT) || 7431;
@@ -198,6 +199,7 @@ async function main() {
   startOfflineWatcher();
   startRetentionWatcher();
   startBackupScheduler();
+  handleShutdownSignals(server);
 
   server.listen(PORT, () => console.log(`rack-temp-monitor listening on https://0.0.0.0:${PORT}`));
 }
