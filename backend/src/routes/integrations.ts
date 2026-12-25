@@ -39,7 +39,8 @@ function isBlockedWebhookHost(hostname: string): boolean {
 const webhookSchema = z.object({
   portainerWebhookUrl: z
     .string()
-    .url()
+    // abort: the checks below parse the URL and would throw on an invalid one.
+    .url({ abort: true })
     .refine((v) => ["http:", "https:"].includes(new URL(v).protocol), {
       message: "webhook URL must be http or https",
     })
