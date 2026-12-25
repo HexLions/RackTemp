@@ -49,3 +49,106 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+
+  # The two jobs below start the real thing and use it like an admin and a
+  # sensor would (scripts/smoke-test.mjs). The certificate is self-signed:
+  # NODE_TLS_REJECT_UNAUTHORIZED is set only on the steps that talk to it.
+  smoke-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build, start and wait for the container to be healthy
+        run: docker compose up -d --build --wait --wait-timeout 120
+
+      - name: First setup and use
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: |
+          TOKEN="$(docker compose exec -T rack-temp-monitor cat data/SETUP-TOKEN.txt)"
+          node scripts/smoke-test.mjs setup https://127.0.0.1:7431 "$TOKEN"
+          node scripts/smoke-test.mjs check https://127.0.0.1:7431
+
+      - name: Stops cleanly
+        run: |
+          docker compose stop
+          test "$(docker inspect -f '{{.State.ExitCode}}' rack-temp-monitor)" = 0
+
+      # The command from "Putting a backup back" in UPGRADING.md.
+      - name: Restore a database copy
+        run: |
+          docker compose cp rack-temp-monitor:/app/backend/data/db.sqlite racktemp-backup.sqlite
+          docker run --rm --volumes-from rack-temp-monitor alpine rm /app/backend/data/db.sqlite
+          docker run --rm --volumes-from rack-temp-monitor -v "$PWD":/backup alpine sh -c \
+            'cd /app/backend/data && rm -f db.sqlite-* && cp /backup/racktemp-backup.sqlite db.sqlite && chown 1000:1000 db.sqlite'
+          docker compose up -d --wait --wait-timeout 120
+
+      - name: Data is still there
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: node scripts/smoke-test.mjs check https://127.0.0.1:7431
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color
+
+  smoke-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build package
+        run: bash scripts/build-package-linux.sh
+
+      - name: New install
+        run: |
+          sudo dist-linux/racktemp-linux-x64/install.sh
+          curl -kfsS --retry 30 --retry-connrefused --retry-delay 1 -o /dev/null https://127.0.0.1:7431/health
+
+      - name: First setup and use
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: |
+          TOKEN="$(sudo cat /var/lib/racktemp/data/SETUP-TOKEN.txt)"
+          node scripts/smoke-test.mjs setup https://127.0.0.1:7431 "$TOKEN"
+          node scripts/smoke-test.mjs check https://127.0.0.1:7431
+
+      - name: Uninstall, then install the latest release
+        run: |
+          sudo dist-linux/racktemp-linux-x64/uninstall.sh < /dev/null
+          sudo rm -rf /var/lib/racktemp
+          mkdir previous
+          curl -fsSL https://github.com/HexLions/RackTemp/releases/latest/download/racktemp-linux-x64.tar.gz | tar -xz -C previous
+          sudo previous/racktemp-linux-x64/install.sh
+          curl -kfsS --retry 30 --retry-connrefused --retry-delay 1 -o /dev/null https://127.0.0.1:7431/api/version
+
+      - name: Set up the latest release
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: |
+          TOKEN="$(sudo cat /var/lib/racktemp/data/SETUP-TOKEN.txt)"
+          node scripts/smoke-test.mjs setup https://127.0.0.1:7431 "$TOKEN"
+
+      - name: Upgrade it while it runs
+        run: |
+          sudo dist-linux/racktemp-linux-x64/install.sh
+          curl -kfsS --retry 30 --retry-connrefused --retry-delay 1 -o /dev/null https://127.0.0.1:7431/health
+
+      - name: Data survived the upgrade
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: node scripts/smoke-test.mjs check https://127.0.0.1:7431
+
+      - name: Logs
+        if: failure()
+        run: sudo journalctl -u racktemp --no-pager
