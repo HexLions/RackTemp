@@ -11,6 +11,7 @@ import { notificationsRouter } from "../src/routes/notifications";
 import { sensorsRouter } from "../src/routes/sensors";
 import { systemRouter } from "../src/routes/system";
 import { applyRateLimits } from "../src/rateLimits";
+import { errorHandler } from "../src/middleware/errorHandler";
 
 // Mirrors the middleware/router wiring in src/index.ts, which builds the
 // app inside main() and doesn't export it. Differences on purpose: rate
@@ -38,13 +39,7 @@ export function buildApp({ rateLimits = false }: { rateLimits?: boolean } = {}) 
   app.use("/metrics", metricsRouter);
   app.use("/api/notifications", notificationsRouter);
   app.use("/api/firmware", firmwareRouter);
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
-      return res.status(404).json({ error: "not found" });
-    }
-    console.error(err);
-    res.status(500).json({ error: "internal server error" });
-  });
+  app.use(errorHandler);
   return app;
 }
 
