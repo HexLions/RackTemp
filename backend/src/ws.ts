@@ -136,6 +136,12 @@ export function initWs(server: Server, sessionSecret: string) {
   }, HEARTBEAT_MS);
 }
 
+// 1001 "going away" tells a client the server is stopping, not refusing it.
+// Whoever doesn't answer the close is dropped with the process.
+export function closeWs() {
+  for (const client of wss?.clients ?? []) client.close(1001, "server shutting down");
+}
+
 export function broadcastReading(sensorId: string, reading: unknown) {
   if (!wss) return;
   const payload = JSON.stringify({ type: "reading", sensorId, reading });

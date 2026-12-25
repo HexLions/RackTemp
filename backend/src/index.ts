@@ -19,6 +19,7 @@ import { integrationsRouter } from "./routes/integrations";
 import { versionRouter } from "./routes/version";
 import { firmwareRouter } from "./routes/firmware";
 import { systemRouter } from "./routes/system";
+import { healthRouter } from "./routes/health";
 import { startOfflineWatcher } from "./services/thresholdEngine";
 import { startRetentionWatcher } from "./services/retention";
 import { startBackupScheduler } from "./services/backupScheduler";
@@ -27,6 +28,7 @@ import { resolveTlsCert } from "./services/tls";
 import { writeSetupTokenFile, clearSetupTokenFile } from "./services/setupTokenFile";
 import { initWs } from "./ws";
 import { applyRateLimits } from "./rateLimits";
+import { handleShutdownSignals } from "./shutdown";
 import { errorHandler } from "./middleware/errorHandler";
 
 const PORT = Number(process.env.PORT) || 7431;
@@ -168,6 +170,7 @@ async function main() {
   app.use("/api/firmware", firmwareRouter);
   app.use("/api/system", systemRouter);
   app.use("/metrics", metricsRouter);
+  app.use("/health", healthRouter);
 
   const frontendDist = path.join(__dirname, "../public");
   app.use(express.static(frontendDist));
@@ -196,6 +199,7 @@ async function main() {
   startOfflineWatcher();
   startRetentionWatcher();
   startBackupScheduler();
+  handleShutdownSignals(server);
 
   server.listen(PORT, () => console.log(`rack-temp-monitor listening on https://0.0.0.0:${PORT}`));
 }

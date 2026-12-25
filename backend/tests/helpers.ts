@@ -5,10 +5,15 @@ import { Prisma } from "../src/generated/prisma/client";
 import { prisma } from "../src/db";
 import { authRouter } from "../src/routes/auth";
 import { firmwareRouter } from "../src/routes/firmware";
+import { discoveryRouter } from "../src/routes/discovery";
+import { healthRouter } from "../src/routes/health";
+import { ingestRouter } from "../src/routes/ingest";
+import { integrationsRouter } from "../src/routes/integrations";
 import { metricsRouter } from "../src/routes/metrics";
 import { prtgRouter } from "../src/routes/prtg";
 import { notificationsRouter } from "../src/routes/notifications";
 import { sensorsRouter } from "../src/routes/sensors";
+import { statusRouter } from "../src/routes/status";
 import { systemRouter } from "../src/routes/system";
 import { applyRateLimits } from "../src/rateLimits";
 import { errorHandler } from "../src/middleware/errorHandler";
@@ -37,6 +42,11 @@ export function buildApp({ rateLimits = false }: { rateLimits?: boolean } = {}) 
   app.use("/api/system", systemRouter);
   app.use("/api/prtg", prtgRouter);
   app.use("/metrics", metricsRouter);
+  app.use("/health", healthRouter);
+  app.use("/api/ingest", ingestRouter);
+  app.use("/api/status", statusRouter);
+  app.use("/api/discovery", discoveryRouter);
+  app.use("/api/integrations", integrationsRouter);
   app.use("/api/notifications", notificationsRouter);
   app.use("/api/firmware", firmwareRouter);
   app.use(errorHandler);
@@ -49,6 +59,8 @@ export async function resetDb() {
   await prisma.threshold.deleteMany();
   await prisma.reading.deleteMany();
   await prisma.sensor.deleteMany();
+  await prisma.discoveredDevice.deleteMany();
+  await prisma.integrationSettings.deleteMany();
   await prisma.viewerUser.deleteMany();
   await prisma.adminUser.deleteMany();
 }

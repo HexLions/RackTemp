@@ -1,7 +1,90 @@
 # Upgrading
 
-Notes for existing installations affected by breaking or semi-breaking changes
-in security remediation work. Ordered by the phase that introduced them.
+How to upgrade, go back and restore a backup, then notes for existing installations affected by
+breaking or semi-breaking changes, ordered by the phase that introduced them.
+
+## Before you upgrade
+
+1. **Settings → Backup**: download a backup and keep it somewhere else. It contains sensors, readings,
+   settings and the login.
+2. Copy the `field-encryption-key` file from the data folder once, if you haven't already (see
+   [Backups](./README.md#-backups-and-first-boot-restore)).
+3. Note the version you're on: **Settings → Updates**.
+
+Then upgrade:
+
+| Install | How |
+|---|---|
+| Docker Compose | `git pull`, then `docker compose up -d --build` |
+| Portainer | pull the image again and recreate the container |
+| Linux | extract the new tarball in a new folder, then `sudo systemctl stop racktemp` and `sudo ./install.sh` |
+| Windows | run the new `RackTemp-Setup-X.Y.Z.exe` |
+
+The database is adapted to the new version at the first start. Changes that would lose data are refused:
+the app then doesn't start, and the reason is in the logs.
+
+## Going back to the previous version
+
+Install the old version over the same data. The examples use v1.0.8.
+
+**Docker Compose**
+
+```bash
+docker compose down
+git checkout v1.0.8
+docker compose up -d --build
+```
+
+To upgrade again later: `git checkout main`, `git pull`.
+
+**Portainer**: in the stack, replace `ghcr.io/hexlions/racktemp:latest` with
+`ghcr.io/hexlions/racktemp:v1.0.8` and update the stack. It stays on that version until you put
+`:latest` back.
+
+**Linux**: download the tarball of the old version from the [Releases](../../releases), then:
+
+```bash
+sudo systemctl stop racktemp
+mkdir racktemp-old
+tar -xzf racktemp-linux-x64.tar.gz -C racktemp-old
+sudo racktemp-old/racktemp-linux-x64/install.sh
+```
+
+Don't skip the first command: up to v1.0.8, `install.sh` stops with "Text file busy" if RackTemp is running.
+
+**Windows**: uninstall RackTemp from Windows Settings and answer **Yes** when it asks whether to keep the
+data, then run the old `RackTemp-Setup-X.Y.Z.exe` from the [Releases](../../releases).
+
+If the old version doesn't start and its log mentions possible data loss, the newer one stored something the
+old one doesn't know. Your data hasn't been changed: put back the backup you took before upgrading, as below.
+
+## Putting a backup back
+
+This replaces the whole database: anything recorded after the backup is lost, and the login is the one from
+that day. Stop RackTemp first, and keep a copy of the current `db.sqlite` if you might need it.
+
+**Docker**, from the folder that contains `racktemp-backup.sqlite` (with Portainer, stop and start the
+container from there instead of using the first and last command):
+
+```bash
+docker stop rack-temp-monitor
+docker run --rm --volumes-from rack-temp-monitor -v "$PWD":/backup alpine sh -c \
+  'cd /app/backend/data && rm -f db.sqlite-* && cp /backup/racktemp-backup.sqlite db.sqlite && chown 1000:1000 db.sqlite'
+docker start rack-temp-monitor
+```
+
+**Linux**
+
+```bash
+sudo systemctl stop racktemp
+sudo sh -c 'rm -f /var/lib/racktemp/data/db.sqlite-*'
+sudo install -o racktemp -g racktemp -m 600 racktemp-backup.sqlite /var/lib/racktemp/data/db.sqlite
+sudo systemctl start racktemp
+```
+
+**Windows**: choose **Exit and stop the service** from the tray icon, go to `C:\ProgramData\RackTemp\data`,
+delete any file whose name starts with `db.sqlite-`, replace `db.sqlite` with the backup (same name), then
+open RackTemp again.
 
 ## Docker: container now runs as a non-root user (FASE 1.4)
 
@@ -12,8 +95,8 @@ root. If your `rack-temp-data` volume was created by an earlier version
 Fix, before starting the new version:
 
 ```bash
-docker compose down
-docker run --rm -v rack-temp-data:/data alpine chown -R 1000:1000 /data
+docker compose stop
+docker run --rm --volumes-from rack-temp-monitor alpine chown -R 1000:1000 /app/backend/data
 docker compose up -d
 ```
 
@@ -59,14 +142,8 @@ Also from this phase: `ghcr.io/hexlions/racktemp:latest` now only moves on
 a published release, not on every push to `main` — pull explicitly if you
 were relying on `:latest` tracking the newest commit; that's now `:edge`.
 
-## OTA firmware updates now check a SHA256 the server reports (FASE 4.2)
+## OTA firmware updates are checked against the server's hash (FASE 4.2)
 
-Only relevant if you've set `OTA_AUTO_UPDATE 1` in the firmware (off by
-default). After upgrading the backend, re-upload the current `.bin` from
-Settings → Firmware — the server now hashes it and serves that hash
-alongside the version check. A sensor running firmware built before this
-change doesn't call `setSHA256sum()` at all, so it's unaffected either way;
-one reflashed after this change will refuse to self-update if the server
-doesn't report a hash (fails closed rather than flashing an unverified
-download), which only happens if the `.bin` was uploaded before this
-backend version.
+If the `.bin` in Settings → Firmware was uploaded before this backend version, upload it again: the server
+now computes its MD5 and sends it with the version check. A sensor with a newer firmware refuses to update
+itself when that hash is missing. Sensors with an older firmware don't check it and are not affected.

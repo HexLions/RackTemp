@@ -123,7 +123,7 @@ ones (`docker compose up -d`) are instant.
 **Check:**
 
 ```bash
-docker compose ps          # should show rack-temp-monitor "Up"
+docker compose ps          # should show rack-temp-monitor "Up ... (healthy)"
 docker compose logs -f      # follow the logs, Ctrl+C to exit
 ```
 
@@ -247,6 +247,8 @@ systemctl status racktemp     # status
 journalctl -u racktemp -f     # logs
 sudo ./uninstall.sh           # uninstall (asks whether to keep the data)
 ```
+
+Updating, and going back to an older version: [UPGRADING.md](./UPGRADING.md).
 
 To build the package from source (requires Node.js + npm on an x86_64 Linux machine):
 
@@ -511,6 +513,9 @@ as (Linux: `chown racktemp:racktemp`, Docker: `chown node:node`), and restart Ra
 everything else is restored, but two-factor codes are not accepted (reset the password with your
 recovery key, which also turns MFA off) and the notification credentials have to be entered again.
 
+To put a backup back on an install that is already set up, or to return to an older version of RackTemp,
+see [UPGRADING.md](./UPGRADING.md).
+
 ---
 
 ## 🔗 Monitoring integrations
@@ -588,7 +593,7 @@ Everything account/deploy-related lives under **Settings**, one page per topic:
 | **Integrations** | PRTG token, Portainer webhook |
 | **Network** | Self-signed HTTPS certificate info + regenerate button (always on, no toggle) |
 | **Updates** | Current/latest version check, links to the release, manual Portainer redeploy |
-| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily, but only self-flash if built with `OTA_AUTO_UPDATE 1` (off by default) |
+| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily and flash it themselves, unless built with `OTA_AUTO_UPDATE 0` |
 | **Backup** | On-demand download, scheduled automatic backups, saved backups list |
 
 ---
@@ -637,6 +642,7 @@ RackTemp/
 | GET | `/api/prtg/all?key=TOKEN` | query key | all sensors in a single PRTG sensor |
 | GET | `/api/status/:sensorId?key=APIKEY` | query key | plain JSON for one sensor, for Zabbix/Uptime Kuma/other tools |
 | GET | `/metrics` | none | all sensors in Prometheus format |
+| GET | `/health` | none | `200 {"status":"ok"}` when the app and its database answer, `503` otherwise |
 | PUT | `/api/notifications/config` | session | configures SMTP/Graph/Telegram |
 | GET/PUT | `/api/system/backup-settings` | session | scheduled backup interval/retention/email |
 | POST | `/api/system/backups/run` | session | on-demand backup, optionally emailed |
@@ -677,8 +683,9 @@ reference for exposing an instance beyond a trusted LAN:
   app's `https://` port (it'll need to trust the self-signed cert, or you can generate your own
   and drop it in place of the one this app manages), and set `TRUST_PROXY_HOPS` (usually `1`) in
   `.env` so rate limiting sees the real client IP instead of the proxy's.
-- **`/metrics` and `/api/version` are public by design**, no auth — Prometheus scraping and
-  update checks need to work with zero setup. Nothing sensitive is in either response.
+- **`/metrics`, `/health` and `/api/version` are public by design**, no auth — Prometheus scraping,
+  uptime monitors and update checks need to work with zero setup. Nothing sensitive is in any of
+  these responses.
 - **PRTG/status integration keys travel in the query string** (`?key=...`), not a header — PRTG
   and most monitoring tools only support that form. That key ends up in every reverse proxy's
   access log between the monitoring tool and this app. Treat it like any other credential: don't
