@@ -16,6 +16,9 @@ export function applyRateLimits(app: Express) {
   // sensors poll /latest every boot + daily, so a generous limit — this
   // exists for anonymous-hammering protection, not to constrain normal use.
   const firmwarePublicLimiter = rateLimit({ windowMs: 60_000, limit: 60, legacyHeaders: false });
+  // Public and it reaches the database, so it gets a limit too. A monitor
+  // polling every few seconds stays far below it.
+  const healthLimiter = rateLimit({ windowMs: 60_000, limit: 120, legacyHeaders: false });
   // Routes behind an admin session that check the current password (or, for
   // mfa/enable, a TOTP code). Without a limit, a stolen session cookie is an
   // unlimited password-guessing oracle. Only failed requests (status >= 400)
@@ -46,4 +49,5 @@ export function applyRateLimits(app: Express) {
   app.use("/api/discovery/announce", announceLimiter);
   app.use("/api/firmware/latest", firmwarePublicLimiter);
   app.use("/api/firmware/latest.bin", firmwarePublicLimiter);
+  app.use("/health", healthLimiter);
 }

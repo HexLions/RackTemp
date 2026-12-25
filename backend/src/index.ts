@@ -19,6 +19,7 @@ import { integrationsRouter } from "./routes/integrations";
 import { versionRouter } from "./routes/version";
 import { firmwareRouter } from "./routes/firmware";
 import { systemRouter } from "./routes/system";
+import { healthRouter } from "./routes/health";
 import { startOfflineWatcher } from "./services/thresholdEngine";
 import { startRetentionWatcher } from "./services/retention";
 import { startBackupScheduler } from "./services/backupScheduler";
@@ -168,6 +169,7 @@ async function main() {
   app.use("/api/firmware", firmwareRouter);
   app.use("/api/system", systemRouter);
   app.use("/metrics", metricsRouter);
+  app.use("/health", healthRouter);
 
   const frontendDist = path.join(__dirname, "../public");
   app.use(express.static(frontendDist));

@@ -637,6 +637,7 @@ RackTemp/
 | GET | `/api/prtg/all?key=TOKEN` | query key | all sensors in a single PRTG sensor |
 | GET | `/api/status/:sensorId?key=APIKEY` | query key | plain JSON for one sensor, for Zabbix/Uptime Kuma/other tools |
 | GET | `/metrics` | none | all sensors in Prometheus format |
+| GET | `/health` | none | `200 {"status":"ok"}` when the app and its database answer, `503` otherwise |
 | PUT | `/api/notifications/config` | session | configures SMTP/Graph/Telegram |
 | GET/PUT | `/api/system/backup-settings` | session | scheduled backup interval/retention/email |
 | POST | `/api/system/backups/run` | session | on-demand backup, optionally emailed |
@@ -677,8 +678,9 @@ reference for exposing an instance beyond a trusted LAN:
   app's `https://` port (it'll need to trust the self-signed cert, or you can generate your own
   and drop it in place of the one this app manages), and set `TRUST_PROXY_HOPS` (usually `1`) in
   `.env` so rate limiting sees the real client IP instead of the proxy's.
-- **`/metrics` and `/api/version` are public by design**, no auth — Prometheus scraping and
-  update checks need to work with zero setup. Nothing sensitive is in either response.
+- **`/metrics`, `/health` and `/api/version` are public by design**, no auth — Prometheus scraping,
+  uptime monitors and update checks need to work with zero setup. Nothing sensitive is in any of
+  these responses.
 - **PRTG/status integration keys travel in the query string** (`?key=...`), not a header — PRTG
   and most monitoring tools only support that form. That key ends up in every reverse proxy's
   access log between the monitoring tool and this app. Treat it like any other credential: don't
