@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import Logo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 import Footer from "../components/Footer";
@@ -26,7 +26,7 @@ export default function ResetPassword() {
       await api.post("/auth/reset-password", { token, newPassword });
       setDone(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }

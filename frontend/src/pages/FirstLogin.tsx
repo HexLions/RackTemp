@@ -1,7 +1,7 @@
 import { FormEvent, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth, ApiError } from "../api/AuthContext";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import Logo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 import Footer from "../components/Footer";
@@ -45,7 +45,7 @@ export default function FirstLogin() {
       setRecoveryKey(res.recoveryKey);
       setMode("show-key");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -74,7 +74,7 @@ export default function FirstLogin() {
       setUnreadable(body.unreadable ?? null);
       setMode("restore-done");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
