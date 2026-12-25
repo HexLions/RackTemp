@@ -720,6 +720,31 @@ input[type="checkbox"] {
   font-size: 0.85rem;
 }
 
+.notice {
+  background: var(--warn-dim);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  color: var(--paper);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+}
+
+.notice-error {
+  background: var(--crit-dim);
+  border-color: var(--crit);
+}
+
+.load-status {
+  text-align: center;
+}
+
+.empty-state a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
 /* ---------- login ---------- */
 
 .login-card {
