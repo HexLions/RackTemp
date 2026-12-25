@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, Sensor } from "../api/client";
+import { api, errorMessage, Sensor } from "../api/client";
+import LoadStatus from "../components/LoadStatus";
+import { useApi } from "../hooks/useApi";
 
 interface BulkValues {
   minTemp: number | null;
@@ -24,7 +26,7 @@ const DEFAULTS: BulkValues = {
 };
 
 export default function BulkThresholds() {
-  const [sensors, setSensors] = useState<Sensor[] | null>(null);
+  const { data: sensors, error: loadError, reload } = useApi<Sensor[]>("/sensors");
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [values, setValues] = useState<BulkValues>(DEFAULTS);
   // Which fields the admin actually edited - only these get sent per
@@ -43,13 +45,8 @@ export default function BulkThresholds() {
   }
 
   useEffect(() => {
-    api.get<Sensor[]>("/sensors").then((s) => {
-      setSensors(s);
-      const all: Record<string, boolean> = {};
-      s.forEach((sensor) => (all[sensor.id] = true));
-      setSelected(all);
-    });
-  }, []);
+    if (sensors) setSelected(Object.fromEntries(sensors.map((s) => [s.id, true])));
+  }, [sensors]);
 
   function toggleAll(checked: boolean) {
     if (!sensors) return;
@@ -71,17 +68,21 @@ export default function BulkThresholds() {
     const payload = Object.fromEntries(touchedKeys.map((k) => [k, values[k as keyof BulkValues]]));
     setApplying(true);
     setResult(null);
-    try {
-      await Promise.all(selectedIds.map((id) => api.put(`/sensors/${id}/threshold`, payload)));
-      setResult(`✓ Applied to ${selectedIds.length} sensors: ${touchedKeys.join(", ")}. Other fields left untouched.`);
-    } catch {
-      setResult("Error while applying — try again.");
-    } finally {
-      setApplying(false);
-    }
+    const outcomes = await Promise.allSettled(selectedIds.map((id) => api.put(`/sensors/${id}/threshold`, payload)));
+    const failed = outcomes.flatMap((o, i) =>
+      o.status === "rejected"
+        ? [`${sensors?.find((s) => s.id === selectedIds[i])?.name ?? selectedIds[i]} (${errorMessage(o.reason)})`]
+        : [],
+    );
+    setResult(
+      failed.length === 0
+        ? `✓ Applied to ${selectedIds.length} sensors: ${touchedKeys.join(", ")}. Other fields left untouched.`
+        : `Applied to ${selectedIds.length - failed.length} of ${selectedIds.length} sensors. Not applied to: ${failed.join(", ")}. You can safely apply again.`,
+    );
+    setApplying(false);
   }
 
-  if (!sensors) return <div className="center-screen">Loading…</div>;
+  if (!sensors) return <LoadStatus error={loadError} onRetry={reload} />;
 
   return (
     <div>
