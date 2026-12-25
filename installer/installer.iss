@@ -44,6 +44,8 @@ OutputBaseFilename=RackTemp-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
+; Log in %TEMP%\Setup Log *.txt, also without /LOG on the command line.
+SetupLogging=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
@@ -117,6 +119,7 @@ var
   DeleteDataOnUninstall: Boolean;
   ServiceStoppedBySetup: Boolean;
   PermissionsFailed: Boolean;
+  LinksFound: String;
 
 // The tray window hides instead of closing when asked nicely (see
 // OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
@@ -200,31 +203,102 @@ function Icacls(const Params: String): Boolean;
 var
   ResultCode: Integer;
 begin
-  Result := Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
-    and (ResultCode = 0);
+  // The output of icacls ends up in the setup log.
+  try
+    Result := ExecAndLogOutput(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, nil)
+      and (ResultCode = 0);
+  except
+    Log(GetExceptionMessage);
+    Result := False;
+  end;
   if not Result then
     Log('icacls failed (exit code ' + IntToStr(ResultCode) + '): ' + Params);
 end;
 
+function IsLink(const Path: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, FindRec) then
+  try
+    Result := FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0;
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+// Gives one file or folder to the administrators and drops the permissions set
+// on it, so that only the inherited ones are left. Never recursive: icacls /T
+// follows links, even with /L. /L is for a Path that is a link itself.
+function ResetPermissions(const Path: String): Boolean;
+begin
+  Result := Icacls('"' + Path + '" /setowner *S-1-5-32-544 /L /Q');
+  if not Icacls('"' + Path + '" /reset /L /Q') then
+    Result := False;
+end;
+
+// Everything inside Dir. Until 1.0.8 any user could put a link here, and
+// following it would change permissions somewhere else on the disk: links are
+// not entered, only listed for the message at the end.
+function ResetContents(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+  Path: String;
+begin
+  Result := True;
+  if FindFirst(Dir + '\*', FindRec) then
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      begin
+        Path := Dir + '\' + FindRec.Name;
+        if not ResetPermissions(Path) then
+          Result := False;
+        if FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then
+          LinksFound := LinksFound + #13#10 + Path
+        else if FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        begin
+          if not ResetContents(Path) then
+            Result := False;
+        end;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
 // Only the service (LocalSystem) and administrators may read the database,
 // the keys, the backups and the log. Versions up to 1.0.8 gave every local user
-// write access to the data folder, so this also cleans up existing installs:
-// owner and permissions of everything inside are reset, then inherited from
-// the top folder. SIDs instead of names because Windows translates the names:
-// S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators, S-1-5-32-545 = Users.
+// write access to the data folder, so this also cleans up existing installs.
+// The top folder is closed first, and a failure doesn't stop the rest: what can
+// be closed is closed. SIDs instead of names because Windows translates the
+// names: S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators, S-1-5-32-545 = Users.
 function LockDownDataFolder(): Boolean;
 var
   Root: String;
 begin
   Root := ExpandConstant('{commonappdata}\RackTemp');
-  Result := ForceDirectories(Root + '\data') and ForceDirectories(Root + '\setup')
-    // /L: work on a link itself, never on what it points to.
-    and Icacls('"' + Root + '" /setowner *S-1-5-32-544 /T /L /Q')
-    and Icacls('"' + Root + '" /reset /L /Q')
-    and Icacls('"' + Root + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /L /Q')
-    and Icacls('"' + Root + '\*" /reset /T /L /Q')
-    // The setup token only, for the tray app.
-    and Icacls('"' + Root + '\setup" /grant:r *S-1-5-32-545:(OI)(CI)RX /L /Q');
+  Result := False;
+  if IsLink(Root) then
+  begin
+    Log(Root + ' is a link, permissions not changed.');
+    exit;
+  end;
+  if not ForceDirectories(Root) then
+    exit;
+  Result := ResetPermissions(Root);
+  if not Icacls('"' + Root + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /L /Q') then
+    Result := False;
+  if not ResetContents(Root) then
+    Result := False;
+  if not ForceDirectories(Root + '\data') or not ForceDirectories(Root + '\setup') then
+    Result := False;
+  // The setup token only, for the tray app.
+  if IsLink(Root + '\setup') or
+     not Icacls('"' + Root + '\setup" /grant:r *S-1-5-32-545:(OI)(CI)RX /L /Q') then
+    Result := False;
 end;
 
 // Standard Microsoft detection: the WebView2 (Evergreen) runtime writes its
@@ -285,6 +359,9 @@ begin
     if PermissionsFailed then
       SuppressibleMsgBox('RackTemp is installed, but the permissions of its data could not be restricted: other users of this PC may be able to read ' + ExpandConstant('{commonappdata}') + '\RackTemp.',
         mbError, MB_OK, IDOK);
+    if LinksFound <> '' then
+      SuppressibleMsgBox('These items in the RackTemp data folder are links to somewhere else. Their target was not touched. If you did not create them, delete them:' + #13#10 + LinksFound,
+        mbInformation, MB_OK, IDOK);
   end;
 end;
 
