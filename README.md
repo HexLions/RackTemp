@@ -123,7 +123,7 @@ ones (`docker compose up -d`) are instant.
 **Check:**
 
 ```bash
-docker compose ps          # should show rack-temp-monitor "Up"
+docker compose ps          # should show rack-temp-monitor "Up ... (healthy)"
 docker compose logs -f      # follow the logs, Ctrl+C to exit
 ```
 
@@ -247,6 +247,8 @@ systemctl status racktemp     # status
 journalctl -u racktemp -f     # logs
 sudo ./uninstall.sh           # uninstall (asks whether to keep the data)
 ```
+
+Updating, and going back to an older version: [UPGRADING.md](./UPGRADING.md).
 
 To build the package from source (requires Node.js + npm on an x86_64 Linux machine):
 
@@ -511,6 +513,9 @@ as (Linux: `chown racktemp:racktemp`, Docker: `chown node:node`), and restart Ra
 everything else is restored, but two-factor codes are not accepted (reset the password with your
 recovery key, which also turns MFA off) and the notification credentials have to be entered again.
 
+To put a backup back on an install that is already set up, or to return to an older version of RackTemp,
+see [UPGRADING.md](./UPGRADING.md).
+
 ---
 
 ## 🔗 Monitoring integrations
@@ -588,7 +593,7 @@ Everything account/deploy-related lives under **Settings**, one page per topic:
 | **Integrations** | PRTG token, Portainer webhook |
 | **Network** | Self-signed HTTPS certificate info + regenerate button (always on, no toggle) |
 | **Updates** | Current/latest version check, links to the release, manual Portainer redeploy |
-| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily, but only self-flash if built with `OTA_AUTO_UPDATE 1` (off by default) |
+| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily and flash it themselves, unless built with `OTA_AUTO_UPDATE 0` |
 | **Backup** | On-demand download, scheduled automatic backups, saved backups list |
 
 ---
