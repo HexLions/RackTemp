@@ -64,8 +64,12 @@ export default function BackupSection() {
     setRunBusy(true);
     setRunMsg(null);
     try {
-      await api.post("/system/backups/run", { email });
-      setRunMsg({ ok: true, text: email ? "Backup created and sent via email." : "Backup created." });
+      const { emailed } = await api.post<{ name: string; emailed: boolean }>("/system/backups/run", { email });
+      setRunMsg(
+        email && !emailed
+          ? { ok: false, text: "Backup created, but not emailed: email is off or incomplete in Notifications." }
+          : { ok: true, text: emailed ? "Backup created and sent via email." : "Backup created." }
+      );
       loadFiles();
     } catch (err) {
       setRunMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
@@ -81,7 +85,12 @@ export default function BackupSection() {
         <p className="hint" style={{ marginTop: -4, marginBottom: 12 }}>
           The data automatically survives a container/service update (it lives in a separate volume/data
           folder, not in the image or the program folder). This downloads a full backup (sensors, thresholds,
-          notifications, login) on the spot.
+          readings, notifications, login) on the spot.
+        </p>
+        <p className="hint">
+          Keep a copy of the <code>field-encryption-key</code> file from the server's data folder too, in a
+          separate place. It isn't in the backup, and on another server two-factor login and the saved
+          notification passwords don't work without it.
         </p>
         <button className="btn-primary" type="button" onClick={downloadNow} disabled={downloadBusy}>
           {downloadBusy ? "Preparing…" : "Download backup now"}
@@ -132,11 +141,11 @@ export default function BackupSection() {
           </label>
           {cfg.emailOnBackup && (
             <p className="hint" style={{ marginTop: -4 }}>
-              ⚠️ The backup file is <strong>not encrypted</strong>: it contains every sensor's API key, the
-              admin password hash, and any SMTP/Telegram/Graph credentials configured in Notifications, in
-              plain form. It's leaving this server for a third-party mailbox — usually the same one whose
-              password is inside the file. Only enable this if you trust that mailbox and its own security
-              as much as you trust this server.
+              ⚠️ The backup file is <strong>not encrypted</strong>: it contains every sensor's API key and the
+              PRTG token in plain form, plus the admin password hash. Only the MFA secret and the
+              SMTP/Telegram/Graph credentials inside it are encrypted. It's leaving this server for a
+              third-party mailbox: only enable this if you trust that mailbox and its own security as much as
+              you trust this server.
             </p>
           )}
           {cfg.lastBackupAt && (

@@ -16,6 +16,7 @@ export default function FirstLogin() {
   const [newPassword, setNewPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [bootstrapToken, setBootstrapToken] = useState("");
+  const [unreadable, setUnreadable] = useState<{ mfa: boolean; notifications: boolean } | null>(null);
   const [restoreBootstrapToken, setRestoreBootstrapToken] = useState("");
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +70,8 @@ export default function FirstLogin() {
         const body = await res.json().catch(() => ({}));
         throw new ApiError(res.status, body.error ?? res.statusText);
       }
+      const body: { unreadable?: { mfa: boolean; notifications: boolean } } = await res.json().catch(() => ({}));
+      setUnreadable(body.unreadable ?? null);
       setMode("restore-done");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Network error");
@@ -237,6 +240,24 @@ export default function FirstLogin() {
             The server is restarting with the restored data. Reload the page in a few seconds and log in
             with the backup's credentials.
           </p>
+          {(unreadable?.mfa || unreadable?.notifications) && (
+            <div className="error" role="alert">
+              Part of this backup is encrypted with a key this server doesn't have. To fix it, copy the{" "}
+              <code>field-encryption-key</code> file from the old server's data folder into this one's and
+              restart RackTemp. Without it:
+              <ul>
+                {unreadable.mfa && (
+                  <li>
+                    two-factor codes won't be accepted: use "Forgot password" with your recovery key, which also
+                    turns two-factor off;
+                  </li>
+                )}
+                {unreadable.notifications && (
+                  <li>email/Telegram alerts won't be sent until you enter their passwords again in Settings.</li>
+                )}
+              </ul>
+            </div>
+          )}
           <button className="btn-primary" type="button" onClick={() => window.location.reload()} style={{ width: "100%" }}>
             Reload now
           </button>

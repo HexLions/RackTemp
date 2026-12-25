@@ -80,3 +80,13 @@ export function decryptField(stored: string | null | undefined): string | null {
   const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   return plain.toString("utf8");
 }
+
+// False when the value was encrypted with a key this server doesn't have.
+export function canDecryptField(stored: string | null | undefined): boolean {
+  try {
+    decryptField(stored);
+    return true;
+  } catch {
+    return false;
+  }
+}

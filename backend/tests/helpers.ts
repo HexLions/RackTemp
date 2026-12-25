@@ -7,6 +7,7 @@ import { authRouter } from "../src/routes/auth";
 import { firmwareRouter } from "../src/routes/firmware";
 import { metricsRouter } from "../src/routes/metrics";
 import { prtgRouter } from "../src/routes/prtg";
+import { notificationsRouter } from "../src/routes/notifications";
 import { sensorsRouter } from "../src/routes/sensors";
 import { systemRouter } from "../src/routes/system";
 import { applyRateLimits } from "../src/rateLimits";
@@ -35,6 +36,7 @@ export function buildApp({ rateLimits = false }: { rateLimits?: boolean } = {}) 
   app.use("/api/system", systemRouter);
   app.use("/api/prtg", prtgRouter);
   app.use("/metrics", metricsRouter);
+  app.use("/api/notifications", notificationsRouter);
   app.use("/api/firmware", firmwareRouter);
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
