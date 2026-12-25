@@ -1,12 +1,13 @@
 import { FormEvent, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { useAuth, ApiError } from "../api/AuthContext";
+import { useAuth } from "../api/AuthContext";
+import { errorMessage } from "../api/client";
 import Logo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 import Footer from "../components/Footer";
 
 export default function Login() {
-  const { username, login, viewerLogin, verifyMfa } = useAuth();
+  const { username, sessionExpired, login, viewerLogin, verifyMfa } = useAuth();
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [asViewer, setAsViewer] = useState(false);
@@ -29,7 +30,7 @@ export default function Login() {
         if (res.mfaRequired) setMfaStep(true);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -42,7 +43,7 @@ export default function Login() {
     try {
       await verifyMfa(mfaCode);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -110,6 +111,11 @@ export default function Login() {
         <p className="subtitle">
           {asViewer ? "Log in to view sensors and history — read-only." : "Log in to manage sensors and notifications."}
         </p>
+        {sessionExpired && (
+          <p className="notice" role="status">
+            Your session has ended. Log in again to continue.
+          </p>
+        )}
         <label>
           Username
           <input value={user} onChange={(e) => setUser(e.target.value)} autoFocus required />

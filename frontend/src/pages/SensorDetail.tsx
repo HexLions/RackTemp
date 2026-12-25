@@ -1,9 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { LineChart, Line, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from "recharts";
-import { api, FirmwareRelease, Reading, Sensor, Threshold } from "../api/client";
+import { api, ApiError, errorMessage, FirmwareRelease, Reading, Sensor, Threshold } from "../api/client";
 import CopyField from "../components/CopyField";
+import LoadStatus from "../components/LoadStatus";
+import StaleNotice from "../components/StaleNotice";
 import WifiSignalIcon from "../components/WifiSignalIcon";
+import { useAction } from "../hooks/useAction";
 import { useDashboardOrigin } from "../hooks/useDashboardOrigin";
 import { useAuth } from "../api/AuthContext";
 
@@ -24,6 +27,12 @@ export default function SensorDetail() {
   const [infoSaved, setInfoSaved] = useState(false);
   const [latestFirmware, setLatestFirmware] = useState<FirmwareRelease | null>(null);
   const dashboardOrigin = useDashboardOrigin();
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const deviceAction = useAction();
+  const connectionAction = useAction();
+  const thresholdAction = useAction();
+  const infoAction = useAction();
 
   // load() runs on a 20s timer below, and used to overwrite these form
   // fields with the server copy on every tick - wiping out whatever the
@@ -32,6 +41,8 @@ export default function SensorDetail() {
   // load() would stay stuck at its initial false forever.
   const thresholdDirty = useRef(false);
   const infoDirty = useRef(false);
+  const currentView = useRef("");
+  currentView.current = `${id}/${rangeHours}`;
 
   function editThreshold(patch: Partial<Threshold>) {
     thresholdDirty.current = true;
@@ -40,10 +51,22 @@ export default function SensorDetail() {
 
   async function load() {
     if (!id) return;
-    const [s, r] = await Promise.all([
-      api.get<Sensor>(`/sensors/${id}`),
-      api.get<Reading[]>(`/sensors/${id}/readings?hours=${rangeHours}`),
-    ]);
+    const view = `${id}/${rangeHours}`;
+    let s: Sensor, r: Reading[];
+    try {
+      [s, r] = await Promise.all([
+        api.get<Sensor>(`/sensors/${id}`),
+        api.get<Reading[]>(`/sensors/${id}/readings?hours=${rangeHours}`),
+      ]);
+    } catch (err) {
+      if (view === currentView.current) setLoadError(err);
+      return;
+    }
+    // A slow answer for the range the user has just left must not replace
+    // the chart of the one they picked.
+    if (view !== currentView.current) return;
+    setLoadError(null);
+    setLastUpdate(new Date());
     setSensor(s);
     setReadings(r);
     if (!thresholdDirty.current) setThreshold(s.threshold);
@@ -68,17 +91,16 @@ export default function SensorDetail() {
     if (!id) return;
     const until = new Date(Date.now() + hours * 3600_000).toISOString();
     const updated = await api.put<Threshold>(`/sensors/${id}/threshold`, { mutedUntil: until });
-    setThreshold(updated);
+    setThreshold((t) => (t ? { ...t, mutedUntil: updated.mutedUntil } : updated));
   }
 
   async function unmute() {
     if (!id) return;
     const updated = await api.put<Threshold>(`/sensors/${id}/threshold`, { mutedUntil: null });
-    setThreshold(updated);
+    setThreshold((t) => (t ? { ...t, mutedUntil: updated.mutedUntil } : updated));
   }
 
-  async function saveInfo(e: FormEvent) {
-    e.preventDefault();
+  async function saveInfo() {
     if (!id) return;
     const updated = await api.put<Sensor>(`/sensors/${id}`, {
       name: editName,
@@ -91,8 +113,7 @@ export default function SensorDetail() {
     setTimeout(() => setInfoSaved(false), 2000);
   }
 
-  async function saveThreshold(e: FormEvent) {
-    e.preventDefault();
+  async function saveThreshold() {
     if (!id || !threshold) return;
     const updated = await api.put<Threshold>(`/sensors/${id}/threshold`, {
       minTemp: threshold.minTemp,
@@ -143,7 +164,25 @@ export default function SensorDetail() {
     navigate("/");
   }
 
-  if (!sensor || !threshold) return <div className="center-screen">Loading…</div>;
+  if (loadError instanceof ApiError && loadError.status === 404) {
+    return (
+      <div className="empty-state">
+        <h3>Sensor not found</h3>
+        <p>
+          It may have been deleted. <Link to="/">Go to the dashboard</Link>
+        </p>
+      </div>
+    );
+  }
+
+  const loadErrorText = loadError ? errorMessage(loadError) : null;
+
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
+  if (!sensor) return <LoadStatus error={loadErrorText} onRetry={retryLoad} />;
 
   const chartData = readings.map((r) => ({
     time:
@@ -176,9 +215,10 @@ export default function SensorDetail() {
       <CopyField label="Ingest endpoint (POST JSON, X-Api-Key header)" value={ingestUrl} />
       <CopyField label="Sensor API key" value={sensor.apiKey} />
       <div className="row-actions" style={{ margin: "-10px 0 16px" }}>
-        <button type="button" className="btn-link" onClick={regenerateKey}>
+        <button type="button" className="btn-link" disabled={connectionAction.busy} onClick={() => connectionAction.run(regenerateKey)}>
           Regenerate API key
         </button>
+        {connectionAction.error && <span className="error" role="alert">{connectionAction.error}</span>}
       </div>
       {sensor.chipId && (
         <p className="hint" style={{ marginBottom: 16 }}>
@@ -190,7 +230,13 @@ export default function SensorDetail() {
           ) : (
             <>
               Pairing window closed{sensor.keyHandedOut ? " (key already delivered)" : ""}.{" "}
-              <button type="button" className="btn-link" style={{ display: "inline" }} onClick={reopenHandoff}>
+              <button
+                type="button"
+                className="btn-link"
+                style={{ display: "inline" }}
+                disabled={connectionAction.busy}
+                onClick={() => connectionAction.run(reopenHandoff)}
+              >
                 Reopen pairing window
               </button>
             </>
@@ -242,6 +288,12 @@ export default function SensorDetail() {
 
   return (
     <div>
+      <StaleNotice error={loadErrorText} lastUpdate={lastUpdate} />
+      {deviceAction.error && (
+        <p className="notice notice-error" role="alert">
+          {deviceAction.error}
+        </p>
+      )}
       <div className="page-header">
         <div>
           <h1>{sensor.name}</h1>
@@ -255,10 +307,10 @@ export default function SensorDetail() {
         </div>
         {isAdmin && (
           <div className="row-actions">
-            <button className="btn-ghost" onClick={rebootSensor} disabled={sensor.rebootRequested}>
+            <button className="btn-ghost" onClick={() => deviceAction.run(rebootSensor)} disabled={sensor.rebootRequested || deviceAction.busy}>
               {sensor.rebootRequested ? "Reboot pending…" : "Reboot sensor"}
             </button>
-            <button className="btn-danger" onClick={deleteSensor}>
+            <button className="btn-danger" disabled={deviceAction.busy} onClick={() => deviceAction.run(deleteSensor)}>
               Delete sensor
             </button>
           </div>
@@ -373,8 +425,14 @@ export default function SensorDetail() {
         )}
       </div>
 
-      {isAdmin && (
-      <form className="card" onSubmit={saveThreshold}>
+      {isAdmin && threshold && (
+      <form
+        className="card"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          thresholdAction.run(saveThreshold);
+        }}
+      >
         <h2>Thresholds and notifications</h2>
         <div className="form-row">
           <label>
@@ -457,26 +515,27 @@ export default function SensorDetail() {
             🔇 Notifications muted until{" "}
             {new Date(threshold.mutedUntil).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
             .{" "}
-            <button type="button" className="btn-link" onClick={unmute}>
+            <button type="button" className="btn-link" disabled={thresholdAction.busy} onClick={() => thresholdAction.run(unmute)}>
               Unmute now
             </button>
           </p>
         ) : (
           <div className="row-actions" style={{ marginBottom: 16 }}>
             <span className="muted small">Mute temporarily:</span>
-            <button type="button" className="btn-ghost" onClick={() => muteFor(1)}>
+            <button type="button" className="btn-ghost" disabled={thresholdAction.busy} onClick={() => thresholdAction.run(() => muteFor(1))}>
               1h
             </button>
-            <button type="button" className="btn-ghost" onClick={() => muteFor(24)}>
+            <button type="button" className="btn-ghost" disabled={thresholdAction.busy} onClick={() => thresholdAction.run(() => muteFor(24))}>
               24h
             </button>
           </div>
         )}
 
         <div className="row-actions">
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary" type="submit" disabled={thresholdAction.busy}>
             Save thresholds
           </button>
+          {thresholdAction.error && <span className="error" role="alert">{thresholdAction.error}</span>}
           {saved && <span className="success-text">✓ saved</span>}
         </div>
       </form>
@@ -486,7 +545,13 @@ export default function SensorDetail() {
       {isAdmin && hasData && perDevicePanel}
 
       {isAdmin && (
-      <form className="card" onSubmit={saveInfo}>
+      <form
+        className="card"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          infoAction.run(saveInfo);
+        }}
+      >
         <h2>Sensor info</h2>
         <div className="form-row">
           <label>
@@ -503,9 +568,10 @@ export default function SensorDetail() {
           </label>
         </div>
         <div className="row-actions">
-          <button className="btn-primary" type="submit">
+          <button className="btn-primary" type="submit" disabled={infoAction.busy}>
             Save info
           </button>
+          {infoAction.error && <span className="error" role="alert">{infoAction.error}</span>}
           {infoSaved && <span className="success-text">✓ saved</span>}
         </div>
       </form>

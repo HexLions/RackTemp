@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 const SECTIONS = [
   { to: "/settings/account", label: "Account" },
@@ -12,6 +13,18 @@ const SECTIONS = [
 ];
 
 export default function SettingsLayout() {
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+
+  // On a phone the sections are a sideways-scrolling bar: keep the current one in view.
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>("a.active");
+    if (!nav || !active) return;
+    const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    nav.scrollLeft += offset - (nav.clientWidth - active.offsetWidth) / 2;
+  }, [pathname]);
+
   return (
     <div>
       <div className="page-header">
@@ -22,7 +35,7 @@ export default function SettingsLayout() {
       </div>
 
       <div className="settings-layout">
-        <nav className="settings-sidebar">
+        <nav className="settings-sidebar" ref={navRef}>
           {SECTIONS.map((s) => (
             <NavLink key={s.to} to={s.to}>
               {s.label}

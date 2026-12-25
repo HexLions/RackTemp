@@ -138,6 +138,10 @@ button, input, select {
   font-family: inherit;
 }
 
+.break-anywhere {
+  overflow-wrap: anywhere;
+}
+
 code, .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -720,6 +724,31 @@ input[type="checkbox"] {
   font-size: 0.85rem;
 }
 
+.notice {
+  background: var(--warn-dim);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  color: var(--paper);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+}
+
+.notice-error {
+  background: var(--crit-dim);
+  border-color: var(--crit);
+}
+
+.load-status {
+  text-align: center;
+}
+
+.empty-state a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
 /* ---------- login ---------- */
 
 .login-card {
@@ -844,11 +873,23 @@ input[type="checkbox"] {
     gap: 16px;
   }
 
+  .settings-content {
+    width: 100%;
+  }
+
+  .row-actions {
+    flex-wrap: wrap;
+  }
+
   .settings-sidebar {
     flex-direction: row;
     width: 100%;
     overflow-x: auto;
     position: static;
+  }
+
+  .settings-sidebar a {
+    white-space: nowrap;
   }
 
   .summary-stats {

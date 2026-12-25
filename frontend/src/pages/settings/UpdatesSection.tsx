@@ -1,9 +1,13 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, ApiError, IntegrationSettings, UpdateCheck } from "../../api/client";
+import { api, errorMessage, IntegrationSettings, UpdateCheck } from "../../api/client";
+import LoadStatus from "../../components/LoadStatus";
+import { useApi } from "../../hooks/useApi";
 
 export default function UpdatesSection() {
-  const [settings, setSettings] = useState<IntegrationSettings | null>(null);
-  const [webhookUrl, setWebhookUrl] = useState("");
+  const { data: settings, setData: setSettings, error: loadError, reload } = useApi<IntegrationSettings>("/integrations");
+  // null until the admin types something: the field then shows the saved URL.
+  const [editedUrl, setEditedUrl] = useState<string | null>(null);
+  const webhookUrl = editedUrl ?? settings?.portainerWebhookUrl ?? "";
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookMsg, setWebhookMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -13,10 +17,6 @@ export default function UpdatesSection() {
   const [updateCheckError, setUpdateCheckError] = useState(false);
 
   useEffect(() => {
-    api.get<IntegrationSettings>("/integrations").then((s) => {
-      setSettings(s);
-      setWebhookUrl(s.portainerWebhookUrl ?? "");
-    });
     api
       .get<UpdateCheck>("/system/update-check")
       .then(setUpdateCheck)
@@ -34,7 +34,7 @@ export default function UpdatesSection() {
       setSettings(updated);
       setWebhookMsg({ ok: true, text: "Webhook saved." });
     } catch (err) {
-      setWebhookMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
+      setWebhookMsg({ ok: false, text: errorMessage(err) });
     } finally {
       setWebhookBusy(false);
     }
@@ -48,13 +48,13 @@ export default function UpdatesSection() {
       await api.post("/system/trigger-update");
       setUpdateMsg({ ok: true, text: "Update started. The container will restart shortly." });
     } catch (err) {
-      setUpdateMsg({ ok: false, text: err instanceof ApiError ? err.message : "Network error" });
+      setUpdateMsg({ ok: false, text: errorMessage(err) });
     } finally {
       setUpdateBusy(false);
     }
   }
 
-  if (!settings) return <div className="center-screen">Loading…</div>;
+  if (!settings) return <LoadStatus error={loadError} onRetry={reload} />;
 
   const isNative = updateCheck?.platform === "windows" || updateCheck?.platform === "linux";
 
@@ -122,7 +122,7 @@ export default function UpdatesSection() {
               </span>
               <input
                 value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
+                onChange={(e) => setEditedUrl(e.target.value)}
                 placeholder="https://portainer.local/api/webhooks/xxxxxxxx"
               />
             </label>

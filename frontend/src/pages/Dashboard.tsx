@@ -1,10 +1,13 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, DiscoveredDevice, Sensor } from "../api/client";
+import { api, DiscoveredDevice, errorMessage, Sensor } from "../api/client";
+import LoadStatus from "../components/LoadStatus";
 import Sparkline from "../components/Sparkline";
+import StaleNotice from "../components/StaleNotice";
 import ThermometerIcon from "../components/ThermometerIcon";
 import WifiSignalIcon from "../components/WifiSignalIcon";
 import { useAuth } from "../api/AuthContext";
+import { useAction } from "../hooks/useAction";
 
 type Status = "ok" | "warn" | "crit" | "offline" | "pending";
 
@@ -61,6 +64,10 @@ export default function Dashboard() {
   const [staticIp, setStaticIp] = useState("");
   const [pendingChipId, setPendingChipId] = useState<string | null>(null);
   const [linkTarget, setLinkTarget] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const adding = useAction();
+  const pairing = useAction();
 
   // /api/discovery is admin-only (linking/creating sensors, both actions a
   // viewer can't do anyway) - fetched separately from /api/sensors, and
@@ -73,7 +80,13 @@ export default function Dashboard() {
     const discoveryPromise = isAdmin
       ? api.get<DiscoveredDevice[]>("/discovery").then(setDiscovered)
       : Promise.resolve();
-    await Promise.all([sensorsPromise, discoveryPromise]);
+    try {
+      await Promise.all([sensorsPromise, discoveryPromise]);
+      setLoadError(null);
+      setLastUpdate(new Date());
+    } catch (err) {
+      setLoadError(errorMessage(err));
+    }
   }
 
   useEffect(() => {
@@ -82,8 +95,7 @@ export default function Dashboard() {
     return () => clearInterval(iv);
   }, []);
 
-  async function addSensor(e: FormEvent) {
-    e.preventDefault();
+  async function addSensor() {
     await api.post("/sensors", {
       name,
       location: location || undefined,
@@ -117,7 +129,12 @@ export default function Dashboard() {
     load();
   }
 
-  if (!sensors) return <div className="center-screen">Loading…</div>;
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
+  if (!sensors) return <LoadStatus error={loadError} onRetry={retryLoad} />;
 
   const counts = { ok: 0, crit: 0, offline: 0, pending: 0 };
   sensors.forEach((s) => {
@@ -127,6 +144,7 @@ export default function Dashboard() {
 
   return (
     <div>
+      <StaleNotice error={loadError} lastUpdate={lastUpdate} />
       <div className="page-header">
         <div>
           <h1>Sensors</h1>
@@ -177,6 +195,7 @@ export default function Dashboard() {
             no need to touch it again — if it doesn't check in within that window, reopen pairing from the
             sensor's own page.
           </p>
+          {pairing.error && <div className="error" role="alert">{pairing.error}</div>}
           <div className="stack-tight">
             {discovered.map((d) => {
               const unlinkedSensors = sensors?.filter((s) => !s.chipId) ?? [];
@@ -190,7 +209,7 @@ export default function Dashboard() {
                       <button type="button" className="btn-link" onClick={() => startFromDiscovered(d)}>
                         New sensor
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => dismissDiscovered(d.id)}>
+                      <button type="button" className="btn-ghost" disabled={pairing.busy} onClick={() => pairing.run(() => dismissDiscovered(d.id))}>
                         Ignore
                       </button>
                     </span>
@@ -211,8 +230,8 @@ export default function Dashboard() {
                       <button
                         type="button"
                         className="btn-ghost"
-                        disabled={!linkTarget[d.id]}
-                        onClick={() => linkExisting(d.id)}
+                        disabled={!linkTarget[d.id] || pairing.busy}
+                        onClick={() => pairing.run(() => linkExisting(d.id))}
                       >
                         Link
                       </button>
@@ -226,7 +245,14 @@ export default function Dashboard() {
       )}
 
       {showAdd && (
-        <form className="card" onSubmit={addSensor} style={{ marginBottom: 20 }}>
+        <form
+          className="card"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            adding.run(addSensor);
+          }}
+          style={{ marginBottom: 20 }}
+        >
           <h2>New sensor</h2>
           <div className="form-row">
             <label>
@@ -246,8 +272,9 @@ export default function Dashboard() {
             The IP is just a reminder for you (e.g. if you fixed it via a DHCP reservation): the sensor still
             sends data to the server, the server doesn't reach out to it.
           </p>
-          <button className="btn-primary" type="submit">
-            Create sensor
+          {adding.error && <div className="error" role="alert">{adding.error}</div>}
+          <button className="btn-primary" type="submit" disabled={adding.busy}>
+            {adding.busy ? "Creating…" : "Create sensor"}
           </button>
         </form>
       )}

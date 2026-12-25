@@ -8,23 +8,46 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+// What to show the user for anything a request can throw: the server's own
+// message when it answered, a plain sentence when it didn't.
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.message || `The server answered with error ${err.status}`;
+  if (err instanceof DOMException && err.name === "TimeoutError") return "The server is taking too long to answer";
+  return "Can't reach the server";
+}
 
+// AuthContext registers here to hear about every 401. Not each of them means
+// the session is over (a wrong current password is a 401 too), so the
+// listener checks with the server before logging anyone out.
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedListener(listener: (() => void) | null) {
+  onUnauthorized = listener;
+}
+
+const GET_TIMEOUT_MS = 30_000;
+
+// For what isn't JSON both ways (file upload and download). Everything else
+// goes through `api` below.
+export async function send(path: string, options: RequestInit = {}): Promise<Response> {
+  const res = await fetch(`${BASE}${path}`, { credentials: "include", ...options });
   if (!res.ok) {
+    if (res.status === 401) onUnauthorized?.();
     const body = await res.json().catch(() => ({}));
     throw new ApiError(res.status, body.error ?? res.statusText);
   }
+  return res;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await send(path, { headers: { "Content-Type": "application/json" }, ...options });
   if (res.status === 204) return undefined as T;
   return res.json();
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  // Only reads time out: giving up on a write would leave the user not
+  // knowing whether it went through, and some (test email) are slow.
+  get: <T>(path: string) => request<T>(path, { signal: AbortSignal.timeout(GET_TIMEOUT_MS) }),
   post: <T>(path: string, data?: unknown) =>
     request<T>(path, { method: "POST", body: data !== undefined ? JSON.stringify(data) : undefined }),
   put: <T>(path: string, data?: unknown) =>
