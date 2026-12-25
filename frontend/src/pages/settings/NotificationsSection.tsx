@@ -31,6 +31,12 @@ const TYPE_CHIP: Record<string, string> = {
   recovered_humidity: "chip-ok",
 };
 
+const SECRET_LABEL: Record<NotificationConfig["unreadableSecrets"][number], string> = {
+  smtpPass: "SMTP password",
+  telegramToken: "Telegram bot token",
+  graphClientSecret: "Microsoft Graph client secret",
+};
+
 export default function NotificationsSection() {
   const [cfg, setCfg] = useState<NotificationConfig | null>(null);
   const [saved, setSaved] = useState(false);
@@ -75,6 +81,15 @@ export default function NotificationsSection() {
 
   return (
     <>
+      {cfg.unreadableSecrets.length > 0 && (
+        <div className="card">
+          <div className="error" role="alert">
+            This server can't decrypt the saved {cfg.unreadableSecrets.map((s) => SECRET_LABEL[s]).join(", ")}, so
+            alerts that need it are not being sent. This happens when a backup is restored without its{" "}
+            <code>field-encryption-key</code> file. Enter it again below and save.
+          </div>
+        </div>
+      )}
       <form className="card" onSubmit={save}>
         <h2>
           Email (SMTP)
