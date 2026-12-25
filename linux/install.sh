@@ -20,6 +20,11 @@ INSTALL_DIR="/opt/racktemp"
 DATA_DIR="/var/lib/racktemp/data"
 ENV_FILE="$INSTALL_DIR/backend/.env"
 
+if [ "$SCRIPT_DIR" = "$INSTALL_DIR" ]; then
+  echo "Extract the tarball somewhere other than $INSTALL_DIR and run install.sh from there." >&2
+  exit 1
+fi
+
 echo "== Service user =="
 if ! id racktemp >/dev/null 2>&1; then
   useradd --system --no-create-home --shell /usr/sbin/nologin racktemp
@@ -29,6 +34,13 @@ else
 fi
 
 echo "== Copying program files to $INSTALL_DIR =="
+# On an update the service is still running from these files: Linux refuses to
+# overwrite a program in use. It's started again at the end. The old copies go
+# first, so no file of the previous version is left behind (.env stays).
+systemctl stop racktemp 2>/dev/null || true
+for old in node backend/dist backend/public backend/node_modules backend/prisma; do
+  rm -rf "${INSTALL_DIR:?}/$old"
+done
 mkdir -p "$INSTALL_DIR"
 cp -r "$SCRIPT_DIR/node" "$INSTALL_DIR/"
 mkdir -p "$INSTALL_DIR/backend"
@@ -88,7 +100,7 @@ elif command -v firewall-cmd >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Done. RackTemp at http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):7431"
+echo "Done. RackTemp at https://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):7431"
 echo "Status:     systemctl status racktemp"
 echo "Log:        journalctl -u racktemp -f"
 echo "First login: admin / admin (you'll be asked to change it right away)."
