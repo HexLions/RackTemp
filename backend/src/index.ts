@@ -29,6 +29,7 @@ import { writeSetupTokenFile, clearSetupTokenFile } from "./services/setupTokenF
 import { initWs } from "./ws";
 import { applyRateLimits } from "./rateLimits";
 import { handleShutdownSignals } from "./shutdown";
+import { HAS_WEB_UI, WEB_UI_DIR } from "./services/webUi";
 import { errorHandler } from "./middleware/errorHandler";
 
 const PORT = Number(process.env.PORT) || 7431;
@@ -172,8 +173,7 @@ async function main() {
   app.use("/metrics", metricsRouter);
   app.use("/health", healthRouter);
 
-  const frontendDist = path.join(__dirname, "../public");
-  app.use(express.static(frontendDist));
+  if (HAS_WEB_UI) app.use(express.static(WEB_UI_DIR));
   // Express 5 / path-to-regexp 8: bare "*" is gone, a wildcard now needs a
   // name. "/*splat" alone isn't the full equivalent though — it matches one
   // or more segments, so "/" itself falls through (express.static already
@@ -181,7 +181,8 @@ async function main() {
   // safety net). Listing "/" explicitly alongside it closes that gap.
   app.get(["/", "/*splat"], (req, res, next) => {
     if (req.path.startsWith("/api")) return next();
-    res.sendFile(path.join(frontendDist, "index.html"));
+    if (HAS_WEB_UI) return res.sendFile(path.join(WEB_UI_DIR, "index.html"));
+    res.status(404).type("text").send('This RackTemp has no web pages. Run "racktemp" on the server.\n');
   });
 
   app.use(errorHandler);

@@ -43,12 +43,18 @@ jobs:
             TAGS="${IMAGE}:latest
           ${IMAGE}:${{ github.event.release.tag_name }}
           ${IMAGE}:sha-${SHORT_SHA}"
+            HEADLESS_TAGS="${IMAGE}:headless
+          ${IMAGE}:${{ github.event.release.tag_name }}-headless"
           else
             TAGS="${IMAGE}:edge
           ${IMAGE}:sha-${SHORT_SHA}"
+            HEADLESS_TAGS="${IMAGE}:edge-headless"
           fi
           echo "TAGS<<EOF" >> "$GITHUB_ENV"
           echo "$TAGS" >> "$GITHUB_ENV"
+          echo "EOF" >> "$GITHUB_ENV"
+          echo "HEADLESS_TAGS<<EOF" >> "$GITHUB_ENV"
+          echo "$HEADLESS_TAGS" >> "$GITHUB_ENV"
           echo "EOF" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v4
@@ -75,6 +81,20 @@ jobs:
           # from this source, not tampered with in transit or substituted
           # at the registry. Completes the FASE 5 supply-chain work
           # (:latest only on release, Watchtower opt-in+pinned).
+          provenance: mode=max
+          sbom: true
+
+      # Same layers plus a small one, so the scan below covers it too.
+      - uses: docker/build-push-action@v7
+        id: build-headless
+        with:
+          context: .
+          target: headless
+          push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+          tags: ${{ env.HEADLESS_TAGS }}
+          cache-from: type=gha
           provenance: mode=max
           sbom: true
 
@@ -111,4 +131,6 @@ jobs:
       - uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign the published image (cosign, keyless)
-        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
+        run: |
+          cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
+          cosign sign --yes "${IMAGE}@${{ steps.build-headless.outputs.digest }}"

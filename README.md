@@ -251,7 +251,37 @@ sudo ./uninstall.sh           # uninstall (asks whether to keep the data)
 
 Updating, and going back to an older version: [UPGRADING.md](./UPGRADING.md).
 
-To build the package from source (requires Node.js + npm on an x86_64 Linux machine):
+### Without the web pages, from the terminal only
+
+For a server you only reach over SSH there's a separate **headless edition**: same server, same
+sensors, same alerts and integrations, but no web pages. Everything is done with the `racktemp`
+command, on the server itself.
+
+```bash
+tar -xzf racktemp-headless-linux-x64.tgz
+sudo racktemp-headless-linux-x64/install.sh
+sudo racktemp setup     # choose username and password
+racktemp login
+racktemp                # full-screen view, in plain ASCII
+```
+
+`racktemp help` lists all the commands. A few examples:
+
+```bash
+racktemp devices                                    # sensors found on the network
+racktemp sensors add "Rack A" --chip 0000AABBCCDDEEFF
+racktemp limits "Rack A" --max-temp 30
+racktemp history "Rack A" --hours 48
+racktemp status || echo "something needs attention"
+racktemp network                                    # address and fingerprint for the sensors
+```
+
+With Docker, use the image `ghcr.io/hexlions/racktemp:headless` in your stack and run the command
+inside the container, for example `docker exec -it rack-temp-monitor racktemp setup`.
+
+The two editions share the data: install one over the other to switch.
+
+To build both packages from source (requires Node.js + npm on an x86_64 Linux machine):
 
 ```bash
 bash scripts/build-package-linux.sh

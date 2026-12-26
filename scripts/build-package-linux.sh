@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds backend + frontend, stages a self-contained folder (portable
 # Node.js runtime + compiled app + systemd unit + install/uninstall
-# scripts), and tars it up as racktemp-linux-x64.tar.gz. Run on Linux
+# scripts), and tars it up as racktemp-linux-x64.tar.gz, and without the web
+# pages as racktemp-headless-linux-x64.tgz (.tgz: see pickDownloadUrl in
+# backend/src/routes/system.ts). Run on Linux
 # (x86_64) — the native better-sqlite3 module npm ci installs here must
 # match the machine that later runs install.sh.
 
@@ -63,6 +65,9 @@ chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh"
 echo "== 5/5: tar =="
 mkdir -p "$OUT_DIR"
 tar -czf "$OUT_DIR/racktemp-linux-x64.tar.gz" -C "$ROOT/dist-linux" racktemp-linux-x64
+tar -czf "$OUT_DIR/racktemp-headless-linux-x64.tgz" -C "$ROOT/dist-linux" \
+  --exclude=racktemp-linux-x64/backend/public \
+  --transform='s,^racktemp-linux-x64,racktemp-headless-linux-x64,S' racktemp-linux-x64
 
 echo ""
-echo "Done: $OUT_DIR/racktemp-linux-x64.tar.gz"
+echo "Done: $OUT_DIR/racktemp-linux-x64.tar.gz and racktemp-headless-linux-x64.tgz"

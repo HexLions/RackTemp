@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs RackTemp as a systemd service. Must be run (as root) from the
-# folder extracted from the racktemp-linux-x64.tar.gz tarball — it uses paths
+# folder extracted from racktemp-linux-x64.tar.gz or, without the web pages,
+# racktemp-headless-linux-x64.tgz — it uses paths
 # relative to itself (node/, backend/, racktemp.service next to this
 # script), there's no need to be in any particular location on the filesystem.
 #
@@ -19,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="/opt/racktemp"
 DATA_DIR="/var/lib/racktemp/data"
 ENV_FILE="$INSTALL_DIR/backend/.env"
+COMMAND="/usr/local/bin/racktemp"
 
 if [ "$SCRIPT_DIR" = "$INSTALL_DIR" ]; then
   echo "Extract the tarball somewhere other than $INSTALL_DIR and run install.sh from there." >&2
@@ -45,11 +47,33 @@ mkdir -p "$INSTALL_DIR"
 cp -r "$SCRIPT_DIR/node" "$INSTALL_DIR/"
 mkdir -p "$INSTALL_DIR/backend"
 cp -r "$SCRIPT_DIR/backend/dist" "$INSTALL_DIR/backend/"
-cp -r "$SCRIPT_DIR/backend/public" "$INSTALL_DIR/backend/"
+if [ -d "$SCRIPT_DIR/backend/public" ]; then
+  cp -r "$SCRIPT_DIR/backend/public" "$INSTALL_DIR/backend/"
+fi
 cp -r "$SCRIPT_DIR/backend/node_modules" "$INSTALL_DIR/backend/"
 cp -r "$SCRIPT_DIR/backend/prisma" "$INSTALL_DIR/backend/"
 cp "$SCRIPT_DIR/backend/prisma.config.ts" "$INSTALL_DIR/backend/"
 cp "$SCRIPT_DIR/backend/package.json" "$INSTALL_DIR/backend/package.json"
+
+# Only the headless edition has the command. Removed first, so installing the
+# other edition over it leaves nothing behind. Never touches a file of others.
+if grep -qs "$INSTALL_DIR/" "$COMMAND"; then
+  rm -f "$COMMAND"
+fi
+HEADLESS=0
+if [ ! -d "$SCRIPT_DIR/backend/public" ]; then
+  HEADLESS=1
+  if [ -e "$COMMAND" ]; then
+    echo "$COMMAND is already there and isn't ours, leaving it alone." >&2
+  else
+    echo "== Command $COMMAND =="
+    cat > "$COMMAND" <<EOF
+#!/bin/sh
+exec "$INSTALL_DIR/node/bin/node" "$INSTALL_DIR/backend/dist/cli/index.js" "\$@"
+EOF
+    chmod 755 "$COMMAND"
+  fi
+fi
 
 echo "== Data in $DATA_DIR =="
 mkdir -p "$DATA_DIR"
@@ -103,4 +127,8 @@ echo ""
 echo "Done. RackTemp at https://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):7431"
 echo "Status:     systemctl status racktemp"
 echo "Log:        journalctl -u racktemp -f"
-echo "First login: admin / admin (you'll be asked to change it right away)."
+if [ "$HEADLESS" -eq 1 ]; then
+  echo "First access: sudo racktemp setup"
+else
+  echo "First login: admin / admin (you'll be asked to change it right away)."
+fi

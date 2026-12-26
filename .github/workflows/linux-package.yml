@@ -24,10 +24,18 @@ jobs:
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v3
         with:
-          files: dist-linux/racktemp-linux-x64.tar.gz
+          files: |
+            dist-linux/racktemp-linux-x64.tar.gz
+            dist-linux/racktemp-headless-linux-x64.tgz
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: racktemp-linux-x64
           path: dist-linux/racktemp-linux-x64.tar.gz
+
+      - name: Upload headless build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: racktemp-headless-linux-x64
+          path: dist-linux/racktemp-headless-linux-x64.tgz
