@@ -147,3 +147,7 @@ were relying on `:latest` tracking the newest commit; that's now `:edge`.
 If the `.bin` in Settings → Firmware was uploaded before this backend version, upload it again: the server
 now computes its MD5 and sends it with the version check. A sensor with a newer firmware refuses to update
 itself when that hash is missing. Sensors with an older firmware don't check it and are not affected.
+
+From firmware `2026-12-26.1` a sensor also needs the server's certificate fingerprint to update itself:
+without it, it only logs that an update is available. Copy it from Settings → Network into the
+[setup portal](./README.md#reopening-the-setup-portal) of each sensor. Readings are sent either way.
