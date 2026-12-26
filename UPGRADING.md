@@ -120,8 +120,8 @@ npm run rotate-keys
 
 It only touches keys still in the old cuid format (safe to re-run; does
 nothing on a second run) and prints each rotated sensor's new key. **Every
-sensor it rotates needs that new key pasted into its setup portal** (hold
-BOOT for 2s after boot to reopen it) — until then, that sensor's readings
+sensor it rotates needs that new key pasted into its setup portal** ([how to
+reopen it](./README.md#reopening-the-setup-portal)) — until then, that sensor's readings
 will be rejected (401) since the server no longer recognizes its old key.
 Same for the PRTG token, if it gets rotated: update it in your PRTG sensor
 URL(s).

@@ -43,7 +43,7 @@
 // so you can quickly tell if the device is running the latest flashed version.
 // Also used for OTA auto-update: if the server offers a different one, the
 // device downloads it and flashes itself (see checkFirmwareUpdate below).
-#define FIRMWARE_VERSION "2026-08-31.3"
+#define FIRMWARE_VERSION "2026-12-22.1"
 
 // OTA auto-update fetches and flashes a .bin over HTTPS, checked against
 // the MD5 the server reports for it (HTTPUpdate.setMD5sum, see
@@ -107,6 +107,9 @@ bool portalActivitySeen = false;
 
 const unsigned long SEND_INTERVAL_MS = SEND_INTERVAL_SEC * 1000UL;
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000UL;
+// Seconds, not milliseconds: setHandshakeTimeout() multiplies its argument
+// by 1000 itself (NetworkClientSecure.cpp, core 3.3.12).
+const unsigned long TLS_HANDSHAKE_TIMEOUT_SEC = 15UL;
 
 String cfgSsid, cfgPassword, cfgServerHost, cfgApiKey, cfgCertFingerprint;
 
@@ -118,6 +121,16 @@ String chipId() {
   char buf[17];
   snprintf(buf, sizeof(buf), "%016llX", mac);
   return String(buf);
+}
+
+// Short form for the setup access point and its page. getEfuseMac() stores
+// the first MAC byte lowest, so chipId() reads "0000" + the MAC reversed: its
+// last 6 digits are the vendor prefix, shared by many boards. Characters 4-11
+// hold the three device-specific bytes plus one vendor byte (8 characters
+// because a WPA2 password needs at least that many). The dashboard's
+// shortChipId() has to match.
+String shortChipId() {
+  return chipId().substring(4, 12);
 }
 
 // ---------- saved configuration (NVS) ----------
@@ -165,6 +178,7 @@ String htmlEscape(const String &s) {
   String out = s;
   out.replace("&", "&amp;");
   out.replace("\"", "&quot;");
+  out.replace("'", "&#39;"); // the portal's attributes are single-quoted
   out.replace("<", "&lt;");
   out.replace(">", "&gt;");
   return out;
@@ -229,7 +243,7 @@ void handlePortalRoot() {
     PORTAL_STYLE
     "</head><body><div class='card'>"
     PORTAL_LOGO
-    "<p class='sub'>Sensor setup &mdash; chip " + chipId().substring(8) + "</p>"
+    "<p class='sub'>Sensor setup &mdash; chip " + shortChipId() + "</p>"
     "<form method='POST' action='/save'>"
     "<label>WiFi network</label>"
     "<select onchange=\"document.getElementById('ssid').value=this.value\">" + options + "</select>"
@@ -348,14 +362,11 @@ void runSetupPortal() {
   int found = WiFi.scanNetworks();
   Serial.printf("WiFi networks found: %d\n", found);
 
-  String apName = "RackTemp-" + chipId().substring(8);
-  // Not a strong secret — it's derived from the chip's own ID, printed right
-  // below on the same serial line anyone flashing/debugging the device
-  // already has access to. But an open AP meant anyone in WiFi range could
-  // join and reach the setup portal with zero barrier; this at least
-  // requires physical/serial access to the device to read the password,
-  // same bar as reopening the portal in the first place (hold BOOT).
-  String apPassword = chipId().substring(8);
+  String apName = "RackTemp-" + shortChipId();
+  // Not a secret: it's the suffix of the network name, so anyone in WiFi
+  // range who knows the scheme can join while the portal is open. It only
+  // keeps out devices that join open networks on their own.
+  String apPassword = shortChipId();
   WiFi.softAP(apName.c_str(), apPassword.c_str());
   IPAddress apIP = WiFi.softAPIP();
 
@@ -462,7 +473,7 @@ int connectSecure(const String &host, uint16_t port) {
   // send, not just fail fast. 15s is generous for a real handshake
   // against this server's self-signed cert on an ESP32-C3, nowhere near
   // 120s.
-  secureClient.setHandshakeTimeout(15000);
+  secureClient.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC);
   // setInsecure() skips CA-chain validation — required just to let the TLS
   // handshake complete at all against the server's self-signed certificate
   // (arduino-esp32 refuses to negotiate with neither a CA nor this flag set,
@@ -614,7 +625,7 @@ void checkFirmwareUpdate() {
   // is still content-authenticated by the MD5 check just above; this
   // only adds encryption in transit against passive packet capture, not
   // fingerprint pinning against an active MITM.
-  secureClient.setHandshakeTimeout(15000); // see connectSecure() - 120s default is too long to block loop() on
+  secureClient.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_SEC); // see connectSecure() - 120s default is too long to block loop() on
   secureClient.setInsecure();
   t_httpUpdate_return ret = httpUpdate.update(secureClient, buildUrl(host, port, "/api/firmware/latest.bin"));
   if (ret != HTTP_UPDATE_OK) {
