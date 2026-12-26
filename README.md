@@ -272,7 +272,7 @@ anything already pointed at `http://your-server:7431` — sensors, PRTG/Promethe
 bookmarks. After upgrading:
 
 - **Sensors**: reflash with the latest firmware if it predates HTTPS support, then reopen each
-  sensor's setup portal (hold BOOT for 2s) and, ideally, paste the certificate fingerprint from
+  sensor's setup portal ([how](#reopening-the-setup-portal)) and, ideally, paste the certificate fingerprint from
   Settings → Network into the new fingerprint field — see the
   [firmware section](#-https-and-certificate-pinning) below.
 - **PRTG/Prometheus/Zabbix/anything else polling this server**: repoint the URL to `https://`
@@ -386,8 +386,8 @@ CA-chain check a browser does:
   **"Server certificate fingerprint"** field on every sensor.
 
 Regenerating the server's certificate (Settings → Network → Regenerate) changes its fingerprint:
-every sensor pinned to the old one will refuse to send data until you update the field (hold
-BOOT for 2s to reopen the portal) and re-save. Same if you point a sensor at a different server —
+every sensor pinned to the old one will refuse to send data until you update the field
+([reopen the portal](#reopening-the-setup-portal)) and re-save. Same if you point a sensor at a different server —
 the fingerprint has to match that server's certificate, not the previous one.
 
 **Pointing an already-configured sensor at a new or reinstalled server?** Both the API key and the
@@ -404,8 +404,7 @@ unpinned until you paste in the new server's fingerprint the normal way.
 
 ### WiFi setup via captive portal (first boot)
 
-On first boot — or by holding **BOOT for 2s after it's already running** to
-re-enter it later (not while powering on, see the note below) — the
+On first boot — or [with the BOOT button](#reopening-the-setup-portal) later on — the
 sensor finds no saved configuration and opens its own access point instead of
 connecting to a network:
 
@@ -425,21 +424,26 @@ connecting to a network:
    it starts sending data right away.
 
 The configuration stays saved on the chip (internal NVS) even after a power-cycle or a
-sketch re-flash. To change it — new network, new server, new API key — power the sensor
-on normally, wait for it to boot, then hold **BOOT for 2 seconds**; the WiFi network and
+sketch re-flash. To change it — new network, new server, new API key — reopen the
+portal as described below; the WiFi network and
 server address fields stay pre-filled with the current values. The WiFi password and API
 key fields are left blank instead of showing the current secret — leave either one empty
 to keep what's already saved, or type a new value to replace it. The portal closes on its
 own after 10 minutes of inactivity (restarts the sensor, which reconnects normally if it
 already had a saved configuration, or reopens the portal if it didn't).
 
-> **Important: hold BOOT *after* it's running, never while powering it on.** On the ESP32-C3,
-> GPIO9 (where BOOT usually sits on these clones — the same pin used for SCL above) is also
-> the chip's own boot-strapping pin: holding it low at the exact moment of power-on/reset makes
-> the ROM bootloader enter UART download mode instead of starting this sketch, so the portal
-> never gets a chance to open — that's the #1 cause of "I held BOOT and nothing happened".
-> If BOOT is on a different pin on your board, update `#define BOOT_BUTTON_PIN` at the top of
-> the sketch.
+#### Reopening the setup portal
+
+1. Press and **release** RST, or unplug the sensor and plug it back in.
+2. **Within a second**, press **BOOT** and hold it for a couple of seconds.
+3. Look for the `RackTemp-XXXXXXXX` WiFi network.
+
+The sensor only looks at the button during the first two seconds after it starts: pressing it later,
+while it's already sending data, does nothing. Don't hold it while the power comes on or during the
+reset either: on the ESP32-C3 that starts the chip's USB flashing mode instead of this firmware. If
+that happens, start again from step 1.
+
+If BOOT is on a different pin on your board, update `#define BOOT_BUTTON_PIN` at the top of the sketch.
 
 ---
 
@@ -454,7 +458,7 @@ changes even inside Docker/Portainer.
 If the chip doesn't have a valid API key yet, it shows up in the **"Sensors discovered on the network"**
 banner in the dashboard with the chip's IP and ID, plus a notification (SMTP/Graph/Telegram, if
 configured) on first sighting. As soon as you create the sensor, paste its API key into the
-device's setup portal (hold BOOT for 2s after boot to reopen it) and save, the entry disappears
+device's setup portal ([how to reopen it](#reopening-the-setup-portal)) and save, the entry disappears
 on its own — or link an already-existing sensor to the discovered device straight from the
 banner, no manual key copy-paste needed either way.
 
