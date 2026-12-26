@@ -30,15 +30,16 @@ public class MainForm : Form
     private const string AutostartValueName = "RackTemp";
 
     // Same file the backend writes/deletes (services/setupTokenFile.ts),
-    // same %ProgramData%\RackTemp\data as the database — see the README's
-    // Windows section. Polled rather than a FileSystemWatcher: the
+    // in the folder start-service.cmd passes it as SETUP_TOKEN_DIR. Not the
+    // data folder: normal users, which this app runs as, can't read that
+    // one. Polled rather than a FileSystemWatcher: the
     // directory may not exist yet at tray startup (first backend boot
     // hasn't run), and a plain interval check handles that without extra
     // watcher-recreation logic for a file that's only ever touched a
     // handful of times in an install's lifetime.
     private static readonly string SetupTokenPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "RackTemp", "data", "SETUP-TOKEN.txt"
+        "RackTemp", "setup", "SETUP-TOKEN.txt"
     );
 
     private readonly NotifyIcon _trayIcon;
