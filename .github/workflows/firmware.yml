@@ -1,10 +1,12 @@
 name: Build firmware
 
 # Compiles the ESP32 sketch so a firmware change gets at least a compile
-# check before merge. Compile only: nothing is flashed, signed or published.
-# Default board options for ESP32C3 Dev Module; the README's Arduino IDE
-# settings (USB CDC On Boot and so on) only change runtime behavior, not
-# whether the sketch compiles.
+# check before merge, and keeps the result as a build artifact. Nothing is
+# flashed, signed or released.
+#   rack_temp_sensor.ino.bin         update of a running sensor (Settings -> Firmware)
+#   rack_temp_sensor.ino.merged.bin  whole flash over USB, written at address 0:
+#                                    also erases the saved WiFi and server
+# CDCOnBoot=cdc sends the serial log to the board's own USB port.
 on:
   pull_request:
     branches: [main]
@@ -27,7 +29,7 @@ env:
   ARDUINO_CLI_SHA256: "28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b"
   ESP32_CORE: "esp32:esp32@3.3.12"
   ESP32_INDEX_URL: "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
-  FQBN: "esp32:esp32:esp32c3"
+  FQBN: "esp32:esp32:esp32c3:CDCOnBoot=cdc"
 
 jobs:
   compile:
@@ -55,4 +57,12 @@ jobs:
           arduino-cli lib install --no-deps "Adafruit SHT31 Library@2.2.2" "Adafruit BusIO@1.17.4"
 
       - name: Compile
-        run: arduino-cli compile --fqbn "$FQBN" --warnings default firmware/rack_temp_sensor
+        run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir firmware-build firmware/rack_temp_sensor
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: racktemp-firmware
+          if-no-files-found: error
+          path: |
+            firmware-build/rack_temp_sensor.ino.bin
+            firmware-build/rack_temp_sensor.ino.merged.bin
