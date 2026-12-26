@@ -1,9 +1,9 @@
 # Builds backend + frontend + the WebView2 tray shell, stages a self-
-# contained app folder (portable Node.js runtime + compiled app + nssm.exe
-# + tray exe), then compiles the Inno Setup installer. Run from anywhere;
+# contained app folder (portable Node.js runtime + compiled app + service
+# exe + tray exe), then compiles the Inno Setup installer. Run from anywhere;
 # paths are resolved relative to this script.
 #
-# Requirements on the BUILD machine only: Node.js + npm, .NET 8 SDK, Inno
+# Requirements on the BUILD machine only: Node.js + npm, .NET 10 SDK, Inno
 # Setup 6 (ISCC.exe). The machine that RUNS the installer needs none of
 # these — that's the point, everything ships inside the installer (the
 # WebView2 *runtime* itself is the one exception: the installer fetches it
@@ -15,6 +15,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root "backend"
 $frontend = Join-Path $root "frontend"
 $tray = Join-Path $root "windows-tray\RackTempTray"
+$service = Join-Path $root "windows-tray\RackTempService"
 $tools = Join-Path $root "tools"
 $stage = Join-Path $root "dist-windows\app"
 $outDir = Join-Path $root "dist-windows"
@@ -27,12 +28,6 @@ $nodeDirName = "node-v$nodeVersion-win-x64"
 # From https://nodejs.org/dist/v24.20.0/SHASUMS256.txt - update together
 # with $nodeVersion.
 $nodeSha256 = "6cac9ffbca8f6a47091e4b5c772e0606049c3871cb67d900c0cedde630e545ba"
-$nssmVersion = "2.24"
-$nssmDirName = "nssm-$nssmVersion"
-# nssm is vendored in installer\vendor\ (the upstream zip, unmodified):
-# nssm.cc is often down (503) and used to break release builds.
-$nssmZip = Join-Path $root "installer\vendor\$nssmDirName.zip"
-$nssmSha256 = "727d1e42275c605e0f04aba98095c38a8e1e46def453cdffce42869428aa6743"
 
 function Assert-Sha256([string]$Path, [string]$Expected) {
     $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -76,7 +71,7 @@ function Get-ISCC {
     throw "ISCC.exe not found. Install Inno Setup 6 (winget install JRSoftware.InnoSetup) and retry."
 }
 
-Write-Host "== 1/6: backend build ==" -ForegroundColor Cyan
+Write-Host "== 1/7: backend build ==" -ForegroundColor Cyan
 Push-Location $backend
 npm ci
 if ($LASTEXITCODE -ne 0) { throw "npm ci (backend) failed" }
@@ -86,7 +81,7 @@ npm run build
 if ($LASTEXITCODE -ne 0) { throw "backend build failed" }
 Pop-Location
 
-Write-Host "== 2/6: frontend build ==" -ForegroundColor Cyan
+Write-Host "== 2/7: frontend build ==" -ForegroundColor Cyan
 Push-Location $frontend
 npm ci
 if ($LASTEXITCODE -ne 0) { throw "npm ci (frontend) failed" }
@@ -110,12 +105,12 @@ if (-not (Test-Path $nodeDir)) {
     Expand-Archive -Path $nodeZip -DestinationPath $tools -Force
 }
 
-Write-Host "== 5/7: nssm (Windows service wrapper) ==" -ForegroundColor Cyan
-$nssmDir = Join-Path $tools $nssmDirName
-Assert-Sha256 $nssmZip $nssmSha256
-if (-not (Test-Path $nssmDir)) {
-    Expand-Archive -Path $nssmZip -DestinationPath $tools -Force
-}
+Write-Host "== 5/7: Windows service build ==" -ForegroundColor Cyan
+$servicePublish = Join-Path $root "dist-windows\service-publish"
+Push-Location $service
+dotnet publish -c Release -r win-x64 --self-contained true -p:Version=$pkgVersion -o $servicePublish
+if ($LASTEXITCODE -ne 0) { throw "Windows service publish failed" }
+Pop-Location
 
 Write-Host "== 6/7: staging app folder ==" -ForegroundColor Cyan
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -132,7 +127,8 @@ Copy-Item (Join-Path $backend "prisma") (Join-Path $stage "backend\prisma") -Rec
 Copy-Item (Join-Path $backend "prisma.config.ts") (Join-Path $stage "backend\prisma.config.ts") -Force
 Copy-Item (Join-Path $backend "package.json") (Join-Path $stage "backend\package.json") -Force
 
-Copy-Item (Join-Path $nssmDir "win64\nssm.exe") (Join-Path $stage "nssm.exe") -Force
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "service") | Out-Null
+Copy-Item (Join-Path $servicePublish "RackTempService.exe") (Join-Path $stage "service") -Force
 
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "tray") | Out-Null
 Copy-Item (Join-Path $root "dist-windows\tray-publish\*") (Join-Path $stage "tray") -Recurse -Force

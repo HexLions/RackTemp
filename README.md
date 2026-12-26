@@ -201,7 +201,7 @@ service** (auto-start, runs even without a logged-in user — designed for Windo
    WebView2 runtime is missing it installs it on its own on the spot (needs internet at that
    moment; on up-to-date Windows 10/11 it's already present and this step is skipped).
 
-The **RackTemp** Windows service (nssm, auto-start, runs even without a logged-in user — designed
+The **RackTemp** Windows service (auto-start, runs even without a logged-in user — designed
 for Windows Server) runs the backend/API independently of the window: closing it with the
 X doesn't shut anything down, it just goes to the tray (icon near the clock) — double-click to
 reopen it. The tray menu (right-click the icon) has **"Exit and stop the service"** (that's the
@@ -220,7 +220,7 @@ balloon notification with it automatically. To build the installer
 from source:
 
 ```powershell
-# Requires Node.js + .NET 8 SDK + Inno Setup 6 (winget install JRSoftware.InnoSetup) on the build machine
+# Requires Node.js + .NET 10 SDK + Inno Setup 6 (winget install JRSoftware.InnoSetup) on the build machine
 powershell -ExecutionPolicy Bypass -File scripts\build-installer-windows.ps1
 ```
 

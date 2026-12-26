@@ -17,7 +17,7 @@ namespace RackTempTray;
 // have to explicitly accept it, or the window stays blank forever) inside a
 // real window instead of the default browser. Closing it with the
 // X doesn't exit the app: it hides it and it stays in the tray, exactly like Discord/
-// Slack, and the Windows "RackTemp" service (nssm) stays running. "Exit" from the
+// Slack, and the Windows "RackTemp" service (RackTempService) stays running. "Exit" from the
 // tray menu instead also stops the service (requires UAC, stopping a
 // Windows service needs elevation) — that's the real exit, not just closing the window.
 // Reopening the app after a full exit makes the service start back up
@@ -30,7 +30,7 @@ public class MainForm : Form
     private const string AutostartValueName = "RackTemp";
 
     // Same file the backend writes/deletes (services/setupTokenFile.ts),
-    // in the folder start-service.cmd passes it as SETUP_TOKEN_DIR. Not the
+    // in the folder RackTempService passes it as SETUP_TOKEN_DIR. Not the
     // data folder: normal users, which this app runs as, can't read that
     // one. Polled rather than a FileSystemWatcher: the
     // directory may not exist yet at tray startup (first backend boot
@@ -88,7 +88,7 @@ public class MainForm : Form
             await InitializeWebViewAsync();
         };
 
-        // The service might not be ready yet as soon as the nssm process
+        // The service might not be ready yet as soon as the service process
         // starts (port binding, Prisma startup): keep retrying until it responds
         // instead of showing an error right away, unlike "open in browser"
         // which used to fail if the service wasn't up yet.
