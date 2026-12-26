@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { prisma } from "../db";
 import { resolveDbPath, resolveDataDir } from "./dbPath";
+import { createDbSnapshot } from "./dbSnapshot";
 import { sendEmail } from "./notifier";
 
 // resolveDataDir(), not a hardcoded "../../data": on Docker they coincide,
@@ -10,6 +11,10 @@ import { sendEmail } from "./notifier";
 // hardcoded path was writing scheduled backups outside it there.
 export const BACKUPS_DIR = path.join(resolveDataDir(), "backups");
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+// Left behind when the process stops halfway through performBackup().
+for (const f of fs.readdirSync(BACKUPS_DIR)) {
+  if (f.endsWith(".partial")) fs.unlinkSync(path.join(BACKUPS_DIR, f));
+}
 
 const CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
@@ -41,28 +46,40 @@ function pruneOldBackups(retentionCount: number) {
 
 // Used both by the scheduler and by the "Backup now" button in Settings:
 // same logic, the only difference is who calls it.
-export async function performBackup(emailIt: boolean): Promise<{ name: string } | null> {
+export async function performBackup(emailIt: boolean): Promise<{ name: string; emailed: boolean } | null> {
   const dbPath = resolveDbPath();
   if (!dbPath || !fs.existsSync(dbPath)) return null;
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const name = `racktemp-backup-${stamp}.sqlite`;
   const dest = path.join(BACKUPS_DIR, name);
-  fs.copyFileSync(dbPath, dest);
+  const snapshot = await createDbSnapshot(dbPath);
+  // Copy under a temporary name, then rename: a copy cut short (disk full,
+  // crash) never shows up in the list as if it were a good backup. Not a
+  // direct move, since the backups folder can be a mount of its own.
+  const partial = `${dest}.partial`;
+  try {
+    await fs.promises.copyFile(snapshot, partial);
+    fs.renameSync(partial, dest);
+  } finally {
+    fs.rmSync(snapshot, { force: true });
+    fs.rmSync(partial, { force: true });
+  }
 
   const settings = await getBackupSettings();
   await prisma.backupSettings.update({ where: { id: 1 }, data: { lastBackupAt: new Date() } });
   pruneOldBackups(settings.retentionCount);
 
+  let emailed = false;
   if (emailIt) {
-    await sendEmail(
+    emailed = await sendEmail(
       "RackTemp — settings backup",
-      `Automatic backup attached (${name}). Contains sensors, thresholds, notifications and login — not the full historical readings if you have retention enabled.`,
+      `Automatic backup attached (${name}). It is a full copy of the database: sensors, readings, thresholds, notifications and login. The key that decrypts the MFA secret and the notification passwords is not included — it is the file "field-encryption-key" in the server's data folder.`,
       [{ filename: name, path: dest }]
     );
   }
 
-  return { name };
+  return { name, emailed };
 }
 
 export function startBackupScheduler() {
@@ -78,7 +95,10 @@ export function startBackupScheduler() {
         : 0;
       if (Date.now() < dueAt) return;
 
-      await performBackup(settings.emailOnBackup);
+      const result = await performBackup(settings.emailOnBackup);
+      if (result && settings.emailOnBackup && !result.emailed) {
+        console.warn("[backup] backup created but not emailed: email notifications are off or incomplete");
+      }
     } catch (err) {
       console.error("[backup] scheduled backup failed", err);
     }

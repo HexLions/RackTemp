@@ -8,8 +8,12 @@ import { resolveDataDir } from "./dbPath";
 // port. Just easier to find: `cat` a fixed path instead of scrolling or
 // grepping through logs. Also what the Windows tray app watches to show a
 // balloon notification with the token — see windows-tray/RackTempTray.
+//
+// On Windows the data directory is closed to normal users, but the tray app
+// runs as one: installer/start-service.cmd sets SETUP_TOKEN_DIR to a separate
+// directory they can read, which holds nothing but this file.
 function tokenFilePath(): string {
-  return path.join(resolveDataDir(), "SETUP-TOKEN.txt");
+  return path.join(process.env.SETUP_TOKEN_DIR || resolveDataDir(), "SETUP-TOKEN.txt");
 }
 
 export function writeSetupTokenFile(token: string) {
@@ -22,6 +26,8 @@ export function writeSetupTokenFile(token: string) {
 // (on a restart) the current database already belongs to a fully
 // configured admin, e.g. after /restore-backup replaced it with one.
 export function clearSetupTokenFile() {
-  const filePath = tokenFilePath();
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  // The data directory too: versions before SETUP_TOKEN_DIR wrote it there.
+  for (const filePath of new Set([tokenFilePath(), path.join(resolveDataDir(), "SETUP-TOKEN.txt")])) {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
 }

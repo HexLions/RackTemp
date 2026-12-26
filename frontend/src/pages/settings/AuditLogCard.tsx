@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { api, AuditLogEntry } from "../../api/client";
+import { AuditLogEntry } from "../../api/client";
+import LoadStatus from "../../components/LoadStatus";
+import { useApi } from "../../hooks/useApi";
 
 const ACTION_LABEL: Record<string, string> = {
   login: "Login",
@@ -20,11 +21,7 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 export default function AuditLogCard() {
-  const [log, setLog] = useState<AuditLogEntry[] | null>(null);
-
-  useEffect(() => {
-    api.get<AuditLogEntry[]>("/system/audit-log?limit=100").then(setLog);
-  }, []);
+  const { data: log, error, reload } = useApi<AuditLogEntry[]>("/system/audit-log?limit=100");
 
   return (
     <div className="card">
@@ -35,7 +32,7 @@ export default function AuditLogCard() {
         or something changed you didn't expect.
       </p>
       {!log ? (
-        <p className="muted">Loading…</p>
+        <LoadStatus inline error={error} onRetry={reload} />
       ) : log.length === 0 ? (
         <p className="muted">Nothing logged yet.</p>
       ) : (

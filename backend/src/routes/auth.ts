@@ -11,7 +11,10 @@ import QRCode from "qrcode";
 import { createPrismaClient, prisma } from "../db";
 import { requireAdminSession, requireAuth } from "../middleware/auth";
 import { resolveDbPath, resolveDataDir } from "../services/dbPath";
-import { encryptField, decryptField } from "../services/fieldEncryption";
+import { encryptField, decryptField, canDecryptField } from "../services/fieldEncryption";
+import { ensureIntactDb } from "../services/dbSnapshot";
+import { unreadableSecrets } from "../services/notificationSecrets";
+import type { PrismaClient } from "../generated/prisma/client";
 import { checkPasswordNotPwned } from "../services/pwnedPassword";
 import { sendEmail } from "../services/notifier";
 import { logAudit } from "../services/auditLog";
@@ -271,6 +274,16 @@ const requireSetupPending: RequestHandler = ah(async (req, res, next) => {
 });
 const requireFirstLoginSession: RequestHandler[] = [ah(requireAdminSession), requireSetupPending];
 
+async function unreadableAfterRestore(client: PrismaClient) {
+  const admin = await client.adminUser.findFirst();
+  // A backup from an older version may not have this table or its columns.
+  const notifications = await client.notificationConfig.findUnique({ where: { id: 1 } }).catch(() => null);
+  return {
+    mfa: !!admin?.totpEnabled && !canDecryptField(admin.totpSecret),
+    notifications: !!notifications && unreadableSecrets(notifications).length > 0,
+  };
+}
+
 authRouter.post("/restore-backup", ...requireFirstLoginSession, restoreUpload.single("backup"), ah(async (req, res) => {
   const cleanup = () => {
     if (req.file) fs.unlink(req.file.path, () => {});
@@ -305,6 +318,14 @@ authRouter.post("/restore-backup", ...requireFirstLoginSession, restoreUpload.si
     cleanup();
     return res.status(400).json({ error: "invalid file: not a recognizable RackTemp backup" });
   }
+  if (!(await ensureIntactDb(testClient))) {
+    await testClient.$disconnect();
+    cleanup();
+    return res.status(400).json({ error: "this backup file is damaged and can't be repaired - try an older one" });
+  }
+  // The key file isn't part of the backup, so say now what won't work
+  // without it instead of leaving it to fail after the restart.
+  const unreadable = await unreadableAfterRestore(testClient);
   await testClient.$disconnect();
 
   const dbPath = resolveDbPath();
@@ -324,7 +345,7 @@ authRouter.post("/restore-backup", ...requireFirstLoginSession, restoreUpload.si
   fs.copyFileSync(req.file.path, dbPath);
   cleanup();
 
-  res.json({ ok: true, restarting: true });
+  res.json({ ok: true, restarting: true, unreadable });
   // The process needs to restart to reconnect cleanly to the replaced db —
   // Docker/nssm/systemd bring it back up on their own (restart:unless-stopped /
   // default nssm / Restart=on-failure, all of which cover exit code 1).

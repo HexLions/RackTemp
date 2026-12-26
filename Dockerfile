@@ -46,6 +46,11 @@ USER node
 VOLUME ["/app/backend/data"]
 EXPOSE 7431
 
+# The app always serves HTTPS with its own self-signed certificate, which is
+# why wget must not verify it: the check never leaves the container.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD wget -q -Y off --no-check-certificate -O /dev/null "https://127.0.0.1:${PORT:-7431}/health" || exit 1
+
 # node node_modules/prisma/build/index.js directly, not "npx prisma": npx
 # invokes the npm CLI to resolve the binary, and npm bundles its own
 # vulnerable-at-rest transitive deps (tar/ip-address/brace-expansion —
@@ -53,4 +58,7 @@ EXPOSE 7431
 # the shipped image and get loaded at every container start for no
 # reason — the local prisma binary is already right here, no resolution
 # needed. Same invocation style linux/racktemp.service already uses.
-CMD ["sh", "-c", "node node_modules/prisma/build/index.js db push && node dist/index.js"]
+#
+# exec: the app replaces the shell, so "docker stop" reaches it and it can
+# close the database instead of being killed after 10 seconds.
+CMD ["sh", "-c", "node node_modules/prisma/build/index.js db push && exec node dist/index.js"]

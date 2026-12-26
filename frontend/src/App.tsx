@@ -1,8 +1,10 @@
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { useAuth } from "./api/AuthContext";
 import Logo from "./components/Logo";
 import ThemeToggle from "./components/ThemeToggle";
 import Footer from "./components/Footer";
+import LoadStatus from "./components/LoadStatus";
+import { useAction } from "./hooks/useAction";
 import Login from "./pages/Login";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
@@ -27,9 +29,10 @@ import BackupSection from "./pages/settings/BackupSection";
 // SensorDetail are the two pages a viewer is actually meant to reach,
 // rendered read-only by the pages themselves based on role.
 function ProtectedLayout({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
-  const { username, role, mustChangePassword, loading, logout } = useAuth();
+  const { username, role, mustChangePassword, loading, loadError, retryLoad, logout } = useAuth();
+  const logoutAction = useAction();
 
-  if (loading) return <div className="center-screen">Loading…</div>;
+  if (loading || loadError) return <LoadStatus error={loadError} onRetry={retryLoad} />;
   if (!username) return <Navigate to="/login" replace />;
   if (mustChangePassword) return <Navigate to="/first-login" replace />;
   if (adminOnly && role === "viewer") return <Navigate to="/" replace />;
@@ -63,13 +66,31 @@ function ProtectedLayout({ children, adminOnly = false }: { children: React.Reac
           ) : (
             <span className="user">{username} (viewer)</span>
           )}
-          <button className="btn-link" onClick={() => logout()}>
+          <button className="btn-link" disabled={logoutAction.busy} onClick={() => logoutAction.run(logout)}>
             Log out
           </button>
         </div>
       </header>
-      <main className="content">{children}</main>
+      <main className="content">
+        {logoutAction.error && (
+          <p className="notice notice-error" role="alert">
+            You are still logged in: {logoutAction.error}. Try to log out again.
+          </p>
+        )}
+        {children}
+      </main>
       <Footer />
+    </div>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="empty-state">
+      <h3>Page not found</h3>
+      <p>
+        There is nothing at this address. <Link to="/">Go to the dashboard</Link>
+      </p>
     </div>
   );
 }
@@ -137,6 +158,15 @@ export default function App() {
       <Route path="/impostazioni/aggiornamenti" element={<Navigate to="/settings/updates" replace />} />
       <Route path="/impostazioni/firmware" element={<Navigate to="/settings/firmware" replace />} />
       <Route path="/impostazioni/backup" element={<Navigate to="/settings/backup" replace />} />
+
+      <Route
+        path="*"
+        element={
+          <ProtectedLayout>
+            <NotFound />
+          </ProtectedLayout>
+        }
+      />
     </Routes>
   );
 }

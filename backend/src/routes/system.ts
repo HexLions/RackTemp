@@ -7,6 +7,7 @@ import { requireAuth } from "../middleware/auth";
 import { prisma } from "../db";
 import { resolveDbPath } from "../services/dbPath";
 import { BACKUPS_DIR, getBackupSettings, listBackups, performBackup } from "../services/backupScheduler";
+import { createDbSnapshot } from "../services/dbSnapshot";
 import { tlsCertInfo, regenerateTlsCert, lanIps } from "../services/tls";
 import pkg from "../../package.json";
 
@@ -93,16 +94,21 @@ systemRouter.post("/trigger-update", ah(async (_req, res) => {
 // POST, not GET: this downloads the entire database (admin password hash,
 // sensor API keys, notification credentials) — a GET could be triggered by
 // mere navigation or an embedded resource, not just a deliberate click.
-systemRouter.post("/backup", (_req, res) => {
+systemRouter.post("/backup", ah(async (_req, res) => {
   const dbPath = resolveDbPath();
   if (!dbPath || !fs.existsSync(dbPath)) {
     return res.status(404).json({ error: "database not found" });
   }
+  const snapshot = await createDbSnapshot(dbPath);
   const stamp = new Date().toISOString().slice(0, 10);
   res.setHeader("Content-Type", "application/octet-stream");
   res.setHeader("Content-Disposition", `attachment; filename="racktemp-backup-${stamp}.sqlite"`);
-  res.sendFile(dbPath);
-});
+  // The callback also runs when the client goes away mid-download.
+  res.sendFile(snapshot, (err) => {
+    fs.rm(snapshot, { force: true }, () => {});
+    if (err && !res.headersSent) res.status(500).json({ error: "backup failed" });
+  });
+}));
 
 const backupSettingsSchema = z.object({
   enabled: z.boolean(),

@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import Logo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 import Footer from "../components/Footer";
@@ -29,7 +29,7 @@ export default function ForgotPassword() {
       await api.post("/auth/forgot-password");
       setEmailSent(true);
     } catch (err) {
-      setEmailError(err instanceof ApiError ? err.message : "Network error");
+      setEmailError(errorMessage(err));
     } finally {
       setEmailBusy(false);
     }
@@ -50,7 +50,7 @@ export default function ForgotPassword() {
       });
       setNewRecoveryKey(res.newRecoveryKey);
     } catch (err) {
-      setKeyError(err instanceof ApiError ? err.message : "Network error");
+      setKeyError(errorMessage(err));
     } finally {
       setKeyBusy(false);
     }

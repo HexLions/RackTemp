@@ -1,29 +1,21 @@
-import { useEffect, useState } from "react";
 import { api, IntegrationSettings } from "../../api/client";
 import CopyField from "../../components/CopyField";
+import LoadStatus from "../../components/LoadStatus";
+import { useAction } from "../../hooks/useAction";
+import { useApi } from "../../hooks/useApi";
 import { useDashboardOrigin } from "../../hooks/useDashboardOrigin";
 
 export default function IntegrationsSection() {
-  const [settings, setSettings] = useState<IntegrationSettings | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { data: settings, setData: setSettings, error: loadError, reload } = useApi<IntegrationSettings>("/integrations");
+  const { busy, error, run } = useAction();
   const dashboardOrigin = useDashboardOrigin();
-
-  useEffect(() => {
-    api.get<IntegrationSettings>("/integrations").then(setSettings);
-  }, []);
 
   async function regenerate() {
     if (!confirm("Regenerate the PRTG token? The existing aggregated PRTG sensor will stop working until you update the URL.")) return;
-    setBusy(true);
-    try {
-      const updated = await api.post<IntegrationSettings>("/integrations/regenerate-prtg-token");
-      setSettings(updated);
-    } finally {
-      setBusy(false);
-    }
+    setSettings(await api.post<IntegrationSettings>("/integrations/regenerate-prtg-token"));
   }
 
-  if (!settings) return <div className="center-screen">Loading…</div>;
+  if (!settings) return <LoadStatus error={loadError} onRetry={reload} />;
 
   const prtgUrl = `${dashboardOrigin}/api/prtg/all?key=${settings.prtgToken}`;
   const metricsUrl = `${dashboardOrigin}/metrics`;
@@ -40,9 +32,10 @@ export default function IntegrationsSection() {
         </p>
         <CopyField label="Aggregated PRTG sensor URL" value={prtgUrl} />
         <div className="row-actions">
-          <button type="button" className="btn-ghost" onClick={regenerate} disabled={busy}>
+          <button type="button" className="btn-ghost" onClick={() => run(regenerate)} disabled={busy}>
             Regenerate token
           </button>
+          {error && <span className="error" role="alert">{error}</span>}
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ah } from "../middleware/asyncHandler";
 import { prisma } from "../db";
+import { withLatestReading } from "../services/latestReading";
 
 export const metricsRouter = Router();
 
@@ -14,12 +15,7 @@ function esc(v: string) {
 // convention (e.g. node_exporter): put it behind a reverse proxy with an
 // IP allowlist if this instance is reachable beyond a trusted LAN.
 metricsRouter.get("/", ah(async (_req, res) => {
-  const sensors = await prisma.sensor.findMany({
-    include: {
-      threshold: true,
-      readings: { orderBy: { createdAt: "desc" }, take: 1 },
-    },
-  });
+  const sensors = await withLatestReading(await prisma.sensor.findMany({ include: { threshold: true } }));
 
   const lines: string[] = [];
 

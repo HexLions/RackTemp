@@ -18,9 +18,10 @@ export default function WindowsAppCard() {
   const [host] = useState(getHost);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    host?.GetAutostart().then(setAutostart);
+    host?.GetAutostart().then(setAutostart, () => setError("Couldn't read this setting from Windows."));
   }, [host]);
 
   if (!host) return null;
@@ -28,9 +29,12 @@ export default function WindowsAppCard() {
   async function toggle() {
     if (autostart === null) return;
     setBusy(true);
+    setError(null);
     try {
       await host!.SetAutostart(!autostart);
       setAutostart(!autostart);
+    } catch {
+      setError("Couldn't change this setting in Windows.");
     } finally {
       setBusy(false);
     }
@@ -47,6 +51,7 @@ export default function WindowsAppCard() {
         <input type="checkbox" checked={autostart ?? false} disabled={autostart === null || busy} onChange={toggle} />
         Start RackTemp with Windows at login
       </label>
+      {error && <div className="error" role="alert">{error}</div>}
     </div>
   );
 }

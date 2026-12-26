@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ah } from "../middleware/asyncHandler";
 import { prisma } from "../db";
+import { withLatestReading } from "../services/latestReading";
 import { secretEquals } from "../services/secrets";
 
 export const prtgRouter = Router();
@@ -58,10 +59,9 @@ prtgRouter.get("/all", ah(async (req, res) => {
     return res.status(401).json({ prtg: { error: 1, text: "invalid integration token" } });
   }
 
-  const sensors = await prisma.sensor.findMany({
-    include: { readings: { orderBy: { createdAt: "desc" }, take: 1 }, threshold: true },
-    orderBy: { name: "asc" },
-  });
+  const sensors = await withLatestReading(
+    await prisma.sensor.findMany({ include: { threshold: true }, orderBy: { name: "asc" } })
+  );
 
   const result: any[] = [];
   for (const sensor of sensors) {
