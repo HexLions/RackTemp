@@ -62,3 +62,15 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 # exec: the app replaces the shell, so "docker stop" reaches it and it can
 # close the database instead of being killed after 10 seconds.
 CMD ["sh", "-c", "node node_modules/prisma/build/index.js db push && exec node dist/index.js"]
+
+# --- headless edition: no web pages, used through the "racktemp" command ---
+#   docker build --target headless .
+FROM runtime AS headless
+USER root
+RUN rm -rf /app/backend/public \
+  && printf '#!/bin/sh\nexec node /app/backend/dist/cli/index.js "$@"\n' > /usr/local/bin/racktemp \
+  && chmod 755 /usr/local/bin/racktemp
+USER node
+
+# --- the normal image, last because it's the default ---
+FROM runtime AS full

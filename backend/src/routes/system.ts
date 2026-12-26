@@ -8,6 +8,7 @@ import { prisma } from "../db";
 import { resolveDbPath } from "../services/dbPath";
 import { BACKUPS_DIR, getBackupSettings, listBackups, performBackup } from "../services/backupScheduler";
 import { createDbSnapshot } from "../services/dbSnapshot";
+import { HAS_WEB_UI } from "../services/webUi";
 import { tlsCertInfo, regenerateTlsCert, lanIps } from "../services/tls";
 import pkg from "../../package.json";
 
@@ -55,7 +56,10 @@ async function fetchLatestRelease(): Promise<ReleaseCache> {
 }
 
 function pickDownloadUrl(assets: GithubAsset[], target: DeployTarget): string | null {
-  const matcher = target === "windows" ? /\.exe$/ : target === "linux" ? /\.tar\.gz$/ : null;
+  // The headless package is a .tgz because versions up to 1.0.9 offer the first
+  // .tar.gz of a release, and would have offered that one.
+  const linuxPackage = HAS_WEB_UI ? /^racktemp-linux-x64\.tar\.gz$/ : /^racktemp-headless-linux-x64\.tgz$/;
+  const matcher = target === "windows" ? /\.exe$/ : target === "linux" ? linuxPackage : null;
   if (!matcher) return null;
   return assets.find((a) => matcher.test(a.name))?.browser_download_url ?? null;
 }
