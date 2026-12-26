@@ -3,6 +3,16 @@ name: Build and publish Windows installer
 on:
   release:
     types: [published]
+  pull_request:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "windows-tray/**"
+      - "scripts/build-installer-windows.ps1"
+      - "scripts/smoke-test.mjs"
+      - "scripts/smoke-windows.ps1"
+      - "backend/src/shutdown.ts"
+      - ".github/workflows/windows-installer.yml"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -24,7 +34,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
@@ -32,6 +42,37 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: ./scripts/build-installer-windows.ps1
+
+      # From here to the uploads the installer is used for real, so a broken one
+      # never reaches a release. This machine is thrown away afterwards.
+      - name: Install the previous release and set it up
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: |
+          # Not "latest": while a release is being published it has no installer yet.
+          $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft or .prerelease | not) | select(any(.assets[]; .name | test("^RackTemp-Setup")))][0].tag_name'
+          gh release download $tag --pattern "RackTemp-Setup-*.exe" --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "download failed" }
+          ./scripts/smoke-windows.ps1 install (Get-Item previous/RackTemp-Setup-*.exe)
+          $token = (Get-Content "$env:ProgramData/RackTemp/setup/SETUP-TOKEN.txt" -Raw).Trim()
+          node scripts/smoke-test.mjs setup https://127.0.0.1:7431 $token
+          if ($LASTEXITCODE -ne 0) { throw "setup failed" }
+
+      - name: Upgrade, restart, uninstall and reinstall
+        shell: pwsh
+        env:
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: ./scripts/smoke-windows.ps1 upgrade (Get-Item dist-windows/RackTemp-Setup-*.exe)
+
+      - name: Logs
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Content "$env:ProgramData/RackTemp/service.log" -Tail 100 -ErrorAction Continue
+          sc.exe qc RackTemp
+          Get-ChildItem $env:RUNNER_TEMP -Filter "racktemp-*.log" | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Select-String -NotMatch "Dest filename|Time stamp|Installing the file|Successfully installed|Dest file|-- File entry" | Select-Object -Last 120 }
 
       - name: Upload installer to release
         if: github.event_name == 'release'
