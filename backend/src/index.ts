@@ -6,7 +6,6 @@ import path from "path";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
 import { createServer as createHttpsServer } from "https";
-import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { authRouter } from "./routes/auth";
 import { sensorsRouter } from "./routes/sensors";
@@ -20,6 +19,7 @@ import { integrationsRouter } from "./routes/integrations";
 import { versionRouter } from "./routes/version";
 import { firmwareRouter } from "./routes/firmware";
 import { systemRouter } from "./routes/system";
+import { healthRouter } from "./routes/health";
 import { startOfflineWatcher } from "./services/thresholdEngine";
 import { startRetentionWatcher } from "./services/retention";
 import { startBackupScheduler } from "./services/backupScheduler";
@@ -28,6 +28,8 @@ import { resolveTlsCert } from "./services/tls";
 import { writeSetupTokenFile, clearSetupTokenFile } from "./services/setupTokenFile";
 import { initWs } from "./ws";
 import { applyRateLimits } from "./rateLimits";
+import { handleShutdownSignals } from "./shutdown";
+import { errorHandler } from "./middleware/errorHandler";
 
 const PORT = Number(process.env.PORT) || 7431;
 const SESSION_SECRET = resolveSessionSecret();
@@ -168,6 +170,7 @@ async function main() {
   app.use("/api/firmware", firmwareRouter);
   app.use("/api/system", systemRouter);
   app.use("/metrics", metricsRouter);
+  app.use("/health", healthRouter);
 
   const frontendDist = path.join(__dirname, "../public");
   app.use(express.static(frontendDist));
@@ -181,17 +184,7 @@ async function main() {
     res.sendFile(path.join(frontendDist, "index.html"));
   });
 
-  // Catches every rejection the ah() wrapper forwards via next(err) — without
-  // this Express 4's own default error handler would still respond, but by
-  // dumping the stack trace straight into the response body. Registered
-  // last, per Express convention for error-handling middleware.
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
-      return res.status(404).json({ error: "not found" });
-    }
-    console.error(err);
-    res.status(500).json({ error: "internal server error" });
-  });
+  app.use(errorHandler);
 
   // Always HTTPS - no plain-HTTP mode any more. The cert is self-signed,
   // generated on first boot and reused after that (services/tls.ts); a
@@ -206,6 +199,7 @@ async function main() {
   startOfflineWatcher();
   startRetentionWatcher();
   startBackupScheduler();
+  handleShutdownSignals(server);
 
   server.listen(PORT, () => console.log(`rack-temp-monitor listening on https://0.0.0.0:${PORT}`));
 }

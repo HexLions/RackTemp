@@ -123,7 +123,7 @@ ones (`docker compose up -d`) are instant.
 **Check:**
 
 ```bash
-docker compose ps          # should show rack-temp-monitor "Up"
+docker compose ps          # should show rack-temp-monitor "Up ... (healthy)"
 docker compose logs -f      # follow the logs, Ctrl+C to exit
 ```
 
@@ -212,10 +212,11 @@ app after a full exit, the service starts back up on its own (another UAC prompt
 
 The database lives in `%ProgramData%\RackTemp\data\`, outside Program Files: reinstalling or
 updating (by downloading and running a newer `Setup.exe`) doesn't touch the data or the
-`SESSION_SECRET` generated at first install. The service's console output goes to
-`%ProgramData%\RackTemp\service.log`, not a console window (the service has none) — the
-first-login/restore setup token is in there, but the tray app also watches for it and pops up
-a balloon notification with it automatically, no log-hunting needed. To build the installer
+session secret generated at first start. The service's console output goes to
+`%ProgramData%\RackTemp\service.log`, not a console window (the service has none). Only the
+service and administrators can open the data folder and the log, so open them from an elevated
+prompt. You don't need the log for the first-login/restore setup token: the tray app pops up a
+balloon notification with it automatically. To build the installer
 from source:
 
 ```powershell
@@ -248,6 +249,8 @@ journalctl -u racktemp -f     # logs
 sudo ./uninstall.sh           # uninstall (asks whether to keep the data)
 ```
 
+Updating, and going back to an older version: [UPGRADING.md](./UPGRADING.md).
+
 To build the package from source (requires Node.js + npm on an x86_64 Linux machine):
 
 ```bash
@@ -269,7 +272,7 @@ anything already pointed at `http://your-server:7431` — sensors, PRTG/Promethe
 bookmarks. After upgrading:
 
 - **Sensors**: reflash with the latest firmware if it predates HTTPS support, then reopen each
-  sensor's setup portal (hold BOOT for 2s) and, ideally, paste the certificate fingerprint from
+  sensor's setup portal ([how](#reopening-the-setup-portal)) and, ideally, paste the certificate fingerprint from
   Settings → Network into the new fingerprint field — see the
   [firmware section](#-https-and-certificate-pinning) below.
 - **PRTG/Prometheus/Zabbix/anything else polling this server**: repoint the URL to `https://`
@@ -354,7 +357,7 @@ shipped (`#define OTA_AUTO_UPDATE 1` at the top of the sketch), downloads and fl
 download is checked against the MD5 the server reports for it (the only hash arduino-esp32's
 HTTPUpdate class actually supports). The version/MD5 request is covered by the certificate
 fingerprint below; the `.bin` download is not. So with a fingerprint pinned, a `.bin` swapped in
-transit is rejected. Without one, firmware `2026-10-23.1` and later doesn't flash at all and only
+transit is rejected. Without one, firmware `2026-12-26.1` and later doesn't flash at all and only
 logs the update; older firmware still flashes, and anyone able to spoof the server address on the
 LAN could serve their own `.bin` together with a matching hash even over HTTPS. Either way there's no
 signature/authenticity check on the file itself — no embedded public key, no code signing. See
@@ -384,8 +387,8 @@ CA-chain check a browser does:
   **"Server certificate fingerprint"** field on every sensor.
 
 Regenerating the server's certificate (Settings → Network → Regenerate) changes its fingerprint:
-every sensor pinned to the old one will refuse to send data until you update the field (hold
-BOOT for 2s to reopen the portal) and re-save. Same if you point a sensor at a different server —
+every sensor pinned to the old one will refuse to send data until you update the field
+([reopen the portal](#reopening-the-setup-portal)) and re-save. Same if you point a sensor at a different server —
 the fingerprint has to match that server's certificate, not the previous one.
 
 **Pointing an already-configured sensor at a new or reinstalled server?** Both the API key and the
@@ -402,8 +405,7 @@ unpinned until you paste in the new server's fingerprint the normal way.
 
 ### WiFi setup via captive portal (first boot)
 
-On first boot — or by holding **BOOT for 2s after it's already running** to
-re-enter it later (not while powering on, see the note below) — the
+On first boot — or [with the BOOT button](#reopening-the-setup-portal) later on — the
 sensor finds no saved configuration and opens its own access point instead of
 connecting to a network:
 
@@ -423,21 +425,26 @@ connecting to a network:
    it starts sending data right away.
 
 The configuration stays saved on the chip (internal NVS) even after a power-cycle or a
-sketch re-flash. To change it — new network, new server, new API key — power the sensor
-on normally, wait for it to boot, then hold **BOOT for 2 seconds**; the WiFi network and
+sketch re-flash. To change it — new network, new server, new API key — reopen the
+portal as described below; the WiFi network and
 server address fields stay pre-filled with the current values. The WiFi password and API
 key fields are left blank instead of showing the current secret — leave either one empty
 to keep what's already saved, or type a new value to replace it. The portal closes on its
 own after 10 minutes of inactivity (restarts the sensor, which reconnects normally if it
 already had a saved configuration, or reopens the portal if it didn't).
 
-> **Important: hold BOOT *after* it's running, never while powering it on.** On the ESP32-C3,
-> GPIO9 (where BOOT usually sits on these clones — the same pin used for SCL above) is also
-> the chip's own boot-strapping pin: holding it low at the exact moment of power-on/reset makes
-> the ROM bootloader enter UART download mode instead of starting this sketch, so the portal
-> never gets a chance to open — that's the #1 cause of "I held BOOT and nothing happened".
-> If BOOT is on a different pin on your board, update `#define BOOT_BUTTON_PIN` at the top of
-> the sketch.
+#### Reopening the setup portal
+
+1. Press and **release** RST, or unplug the sensor and plug it back in.
+2. **Within a second**, press **BOOT** and hold it for a couple of seconds.
+3. Look for the `RackTemp-XXXXXXXX` WiFi network.
+
+The sensor only looks at the button during the first two seconds after it starts: pressing it later,
+while it's already sending data, does nothing. Don't hold it while the power comes on or during the
+reset either: on the ESP32-C3 that starts the chip's USB flashing mode instead of this firmware. If
+that happens, start again from step 1.
+
+If BOOT is on a different pin on your board, update `#define BOOT_BUTTON_PIN` at the top of the sketch.
 
 ---
 
@@ -452,7 +459,7 @@ changes even inside Docker/Portainer.
 If the chip doesn't have a valid API key yet, it shows up in the **"Sensors discovered on the network"**
 banner in the dashboard with the chip's IP and ID, plus a notification (SMTP/Graph/Telegram, if
 configured) on first sighting. As soon as you create the sensor, paste its API key into the
-device's setup portal (hold BOOT for 2s after boot to reopen it) and save, the entry disappears
+device's setup portal ([how to reopen it](#reopening-the-setup-portal)) and save, the entry disappears
 on its own — or link an already-existing sensor to the discovered device straight from the
 banner, no manual key copy-paste needed either way.
 
@@ -495,7 +502,25 @@ password-reset-poisoning attack). Set the optional `PUBLIC_URL` environment vari
 A **brand new install** — one that still has the default `admin`/`admin` login — offers a choice
 on first login: set everything up from scratch, or upload a `.sqlite` backup taken from another
 RackTemp instance to restore sensors, thresholds, notification settings and the real
-username/password in one step, skipping setup entirely.
+username/password in one step, skipping setup entirely. A damaged file is refused.
+
+**Keep the encryption key too.** The backup doesn't include the `field-encryption-key` file, which
+decrypts the MFA secret and the SMTP/Telegram/Graph credentials. Copy it once from the data folder and
+store it separately from the backups:
+
+| Install | Data folder |
+|---|---|
+| Docker | `/app/backend/data` in the container (the `rack-temp-data` volume) |
+| Linux | `/var/lib/racktemp/data` |
+| Windows | `C:\ProgramData\RackTemp\data` |
+
+When restoring on another server, copy the file into its data folder, readable by the user RackTemp runs
+as (Linux: `chown racktemp:racktemp`, Docker: `chown node:node`), and restart RackTemp. Without it
+everything else is restored, but two-factor codes are not accepted (reset the password with your
+recovery key, which also turns MFA off) and the notification credentials have to be entered again.
+
+To put a backup back on an install that is already set up, or to return to an older version of RackTemp,
+see [UPGRADING.md](./UPGRADING.md).
 
 ---
 
@@ -574,7 +599,7 @@ Everything account/deploy-related lives under **Settings**, one page per topic:
 | **Integrations** | PRTG token, Portainer webhook |
 | **Network** | Self-signed HTTPS certificate info + regenerate button (always on, no toggle) |
 | **Updates** | Current/latest version check, links to the release, manual Portainer redeploy |
-| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily, but only self-flash if built with `OTA_AUTO_UPDATE 1` (off by default) |
+| **Firmware** | Upload a new sensor `.bin` — sensors check for it daily and flash it themselves, unless built with `OTA_AUTO_UPDATE 0` |
 | **Backup** | On-demand download, scheduled automatic backups, saved backups list |
 
 ---
@@ -623,6 +648,7 @@ RackTemp/
 | GET | `/api/prtg/all?key=TOKEN` | query key | all sensors in a single PRTG sensor |
 | GET | `/api/status/:sensorId?key=APIKEY` | query key | plain JSON for one sensor, for Zabbix/Uptime Kuma/other tools |
 | GET | `/metrics` | none | all sensors in Prometheus format |
+| GET | `/health` | none | `200 {"status":"ok"}` when the app and its database answer, `503` otherwise |
 | PUT | `/api/notifications/config` | session | configures SMTP/Graph/Telegram |
 | GET/PUT | `/api/system/backup-settings` | session | scheduled backup interval/retention/email |
 | POST | `/api/system/backups/run` | session | on-demand backup, optionally emailed |
@@ -663,8 +689,9 @@ reference for exposing an instance beyond a trusted LAN:
   app's `https://` port (it'll need to trust the self-signed cert, or you can generate your own
   and drop it in place of the one this app manages), and set `TRUST_PROXY_HOPS` (usually `1`) in
   `.env` so rate limiting sees the real client IP instead of the proxy's.
-- **`/metrics` and `/api/version` are public by design**, no auth — Prometheus scraping and
-  update checks need to work with zero setup. Nothing sensitive is in either response.
+- **`/metrics`, `/health` and `/api/version` are public by design**, no auth — Prometheus scraping,
+  uptime monitors and update checks need to work with zero setup. Nothing sensitive is in any of
+  these responses.
 - **PRTG/status integration keys travel in the query string** (`?key=...`), not a header — PRTG
   and most monitoring tools only support that form. That key ends up in every reverse proxy's
   access log between the monitoring tool and this app. Treat it like any other credential: don't
@@ -674,6 +701,34 @@ reference for exposing an instance beyond a trusted LAN:
   see [SECURITY.md](./SECURITY.md#password-strength) for why).
 - **Docker images are signed** (cosign, keyless via GitHub OIDC) and carry build provenance + an
   SBOM — see [SECURITY.md](./SECURITY.md#supply-chain) for the verify command.
+
+---
+
+## 🕵️ Privacy
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. There is no telemetry and no
+analytics. Its only outbound connections are the ones below, each started by an action or a
+setting of whoever runs the instance:
+
+- **Update check**: opening Settings → Updates asks the GitHub API for the latest RackTemp
+  release (`api.github.com`). Nothing about the instance is sent beyond the request itself.
+- **Email and Telegram**, only if configured in Settings → Notifications, through the SMTP
+  server, Microsoft Graph tenant or Telegram bot you set up: alert messages (sensor name, reading
+  and threshold, or that a sensor went offline), password reset emails you request, and, if you turn on emailed backups in
+  Settings → Backup, the backup file itself, which holds the database including credentials
+  (see [SECURITY.md](./SECURITY.md)).
+- **Password breach check**, only with `HIBP_PASSWORD_CHECK=1`: the first 5 hex characters of the
+  new password's SHA-1 hash go to HaveIBeenPwned (k-anonymity, see
+  [SECURITY.md](./SECURITY.md#password-strength)).
+- **Portainer webhook**, only if configured in Settings → Updates and only when you press the
+  redeploy button.
+- **Windows installer**: if the Microsoft Edge WebView2 runtime is missing, the installer
+  downloads it from Microsoft (`go.microsoft.com`).
+
+Sensors only talk to the RackTemp server they're configured with. Those third-party services
+(GitHub, your mail or Telegram provider, Microsoft, HaveIBeenPwned) handle requests under their
+own privacy policies.
 
 ---
 

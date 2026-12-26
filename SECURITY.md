@@ -37,7 +37,7 @@ to check the certificate), so the file is only as trustworthy as the MD5 it is c
 
 - **Fingerprint pinned:** an attacker on the network can't change the reported MD5, so a `.bin`
   swapped in transit fails the check.
-- **No fingerprint pinned:** from firmware `2026-10-23.1` the sensor doesn't flash at all and only
+- **No fingerprint pinned:** from firmware `2026-12-26.1` the sensor doesn't flash at all and only
   logs that an update is available. Older firmware still flashes, so an attacker able to spoof
   the server address could answer both requests and get their own firmware flashed: reflash those
   sensors over USB, or pin their fingerprint.

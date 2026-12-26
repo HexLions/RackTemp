@@ -13,6 +13,9 @@
 #define MyAppName "RackTemp"
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
+  #define MyAppFileVersion "0.0.0"
+#else
+  #define MyAppFileVersion MyAppVersion
 #endif
 #define MyAppPublisher "HexLions"
 #define MyAppURL "https://github.com/HexLions/RackTemp"
@@ -25,6 +28,14 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
+; The exe's own version resource (Properties → Details). Without it Inno
+; writes 0.0.0.0, and code signing services check it against the release.
+; Numbers only, hence the separate define for the "-dev" fallback above.
+VersionInfoVersion={#MyAppFileVersion}
+VersionInfoProductVersion={#MyAppFileVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
 DefaultDirName={autopf}\RackTemp
 DefaultGroupName=RackTemp
 DisableProgramGroupPage=yes
@@ -33,6 +44,8 @@ OutputBaseFilename=RackTemp-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
+; Log in %TEMP%\Setup Log *.txt, also without /LOG on the command line.
+SetupLogging=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
@@ -51,10 +64,15 @@ Name: "autostart"; Description: "Start RackTemp (window/tray) automatically when
 [Files]
 Source: "{#StagedApp}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion
+; .env has to exist before [Run] starts the service, and ssPostInstall comes
+; after [Run], so it's written here.
+Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
 
+; Permissions are set in LockDownDataFolder: the Permissions parameter can only
+; add access, not take away what a folder inherits or already has.
 [Dirs]
-Name: "{commonappdata}\RackTemp\data"; Permissions: users-modify
+Name: "{commonappdata}\RackTemp\data"
+Name: "{commonappdata}\RackTemp\setup"
 
 [Icons]
 Name: "{group}\RackTemp"; Filename: "{app}\tray\RackTempTray.exe"; IconFilename: "{app}\racktemp.ico"
@@ -75,6 +93,8 @@ Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Description ""RackTemp - r
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Start SERVICE_AUTO_START"; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStdout ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStderr ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
+; netsh adds a second identical rule on every upgrade unless the old one goes first.
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""RackTemp"" dir=in action=allow protocol=TCP localport=7431"; Flags: runhidden
 Filename: "{app}\nssm.exe"; Parameters: "start RackTemp"; Flags: runhidden; StatusMsg: "Starting the RackTemp service..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile '{tmp}\MicrosoftEdgeWebView2Setup.exe'; Start-Process -FilePath '{tmp}\MicrosoftEdgeWebView2Setup.exe' -ArgumentList '/silent /install' -Wait"""; StatusMsg: "Installing Microsoft Edge WebView2 (needed by the RackTemp window)..."; Flags: runhidden; Check: WebView2Missing
@@ -85,23 +105,200 @@ Filename: "{app}\nssm.exe"; Parameters: "stop RackTemp"; Flags: runhidden; RunOn
 Filename: "{app}\nssm.exe"; Parameters: "remove RackTemp confirm"; Flags: runhidden; RunOnceId: "RemoveRackTemp"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 
-; backend\.env is written dynamically after install (WriteEnvFileIfMissing
+; backend\.env is written dynamically during install (WriteEnvFileIfMissing
 ; below), so it's never in [Files] and Inno's uninstaller doesn't know about
 ; it on its own — without this it (and the now-non-empty backend\ folder)
 ; would be left behind under Program Files.
 [UninstallDelete]
 Type: files; Name: "{app}\backend\.env"
+; Written at runtime when Prisma loads prisma.config.ts.
+Type: filesandordirs; Name: "{app}\backend\node_modules\.cache"
 
 [Code]
-function GenerateRandomString(Len: Integer): String;
 var
-  Chars: String;
+  DeleteDataOnUninstall: Boolean;
+  ServiceStoppedBySetup: Boolean;
+  PermissionsFailed: Boolean;
+  LinksFound: String;
+
+// The tray window hides instead of closing when asked nicely (see
+// OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
+// its WebView2 child processes.
+procedure CloseTray;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM RackTempTray.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// True if "net stop" stopped a running service. False also covers "not
+// installed" and "not running", which are both fine here.
+function StopService(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\net.exe'), 'stop RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    and (ResultCode = 0);
+end;
+
+// Windows refuses write access to the exe of a running process, so being able
+// to open it (nothing is written) means the process is really gone.
+function IsFileFree(const FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := True;
+  if not FileExists(FileName) then
+    exit;
+  try
+    Stream := TFileStream.Create(FileName, $0012); // fmOpenReadWrite or fmShareExclusive
+    Stream.Free;
+  except
+    Result := False;
+  end;
+end;
+
+// The processes can outlive the service's "stopped" state for a moment.
+function WaitForProgramFilesFree(): Boolean;
+var
   I: Integer;
 begin
-  Chars := 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  Result := False;
+  for I := 1 to 60 do
+  begin
+    if IsFileFree(ExpandConstant('{app}\nssm.exe')) and
+       IsFileFree(ExpandConstant('{app}\node\node.exe')) and
+       IsFileFree(ExpandConstant('{app}\tray\RackTempTray.exe')) then
+    begin
+      Result := True;
+      exit;
+    end;
+    Sleep(500);
+  end;
+end;
+
+// Installing over a running RackTemp can't replace nssm.exe, node.exe or the
+// tray: stop them first. The [Run] section starts the service again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
   Result := '';
-  for I := 1 to Len do
-    Result := Result + Chars[Random(Length(Chars)) + 1];
+  CloseTray;
+  if StopService() then
+    ServiceStoppedBySetup := True;
+  if not WaitForProgramFilesFree() then
+    Result := 'RackTemp is still running and could not be stopped. Stop the "RackTemp" service, close RackTemp from its tray icon, then run this setup again.';
+end;
+
+// Setup was cancelled or failed after PrepareToInstall: don't leave the
+// installed version stopped.
+procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
+begin
+  if ServiceStoppedBySetup then
+    Exec(ExpandConstant('{sys}\net.exe'), 'start RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function Icacls(const Params: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  // The output of icacls ends up in the setup log.
+  try
+    Result := ExecAndLogOutput(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, nil)
+      and (ResultCode = 0);
+  except
+    Log(GetExceptionMessage);
+    Result := False;
+  end;
+  if not Result then
+    Log('icacls failed (exit code ' + IntToStr(ResultCode) + '): ' + Params);
+end;
+
+function IsLink(const Path: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, FindRec) then
+  try
+    Result := FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0;
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+// Gives one file or folder to the administrators and drops the permissions set
+// on it, so that only the inherited ones are left. Never recursive: icacls /T
+// follows links, even with /L. /L is for a Path that is a link itself.
+function ResetPermissions(const Path: String): Boolean;
+begin
+  Result := Icacls('"' + Path + '" /setowner *S-1-5-32-544 /L /Q');
+  if not Icacls('"' + Path + '" /reset /L /Q') then
+    Result := False;
+end;
+
+// Everything inside Dir. Until 1.0.8 any user could put a link here, and
+// following it would change permissions somewhere else on the disk: links are
+// not entered, only listed for the message at the end.
+function ResetContents(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+  Path: String;
+begin
+  Result := True;
+  if FindFirst(Dir + '\*', FindRec) then
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      begin
+        Path := Dir + '\' + FindRec.Name;
+        if not ResetPermissions(Path) then
+          Result := False;
+        if FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then
+          LinksFound := LinksFound + #13#10 + Path
+        else if FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        begin
+          if not ResetContents(Path) then
+            Result := False;
+        end;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+// Only the service (LocalSystem) and administrators may read the database,
+// the keys, the backups and the log. Versions up to 1.0.8 gave every local user
+// write access to the data folder, so this also cleans up existing installs.
+// The top folder is closed first, and a failure doesn't stop the rest: what can
+// be closed is closed. SIDs instead of names because Windows translates the
+// names: S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators, S-1-5-32-545 = Users.
+function LockDownDataFolder(): Boolean;
+var
+  Root: String;
+begin
+  Root := ExpandConstant('{commonappdata}\RackTemp');
+  Result := False;
+  if IsLink(Root) then
+  begin
+    Log(Root + ' is a link, permissions not changed.');
+    exit;
+  end;
+  if not ForceDirectories(Root) then
+    exit;
+  Result := ResetPermissions(Root);
+  if not Icacls('"' + Root + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /L /Q') then
+    Result := False;
+  if not ResetContents(Root) then
+    Result := False;
+  if not ForceDirectories(Root + '\data') or not ForceDirectories(Root + '\setup') then
+    Result := False;
+  // The setup token only, for the tray app.
+  if IsLink(Root + '\setup') or
+     not Icacls('"' + Root + '\setup" /grant:r *S-1-5-32-545:(OI)(CI)RX /L /Q') then
+    Result := False;
 end;
 
 // Standard Microsoft detection: the WebView2 (Evergreen) runtime writes its
@@ -123,6 +320,10 @@ begin
     Result := False;
 end;
 
+// No SESSION_SECRET: without one the backend generates its own and keeps it in
+// the data folder (services/sessionSecret.ts). Files from older versions still
+// have one and stay as they are, so nobody gets logged out, but only the
+// service and administrators can read them.
 procedure WriteEnvFileIfMissing;
 var
   EnvPath: String;
@@ -136,29 +337,47 @@ begin
     StringChangeEx(DataDir, '\', '/', True);
     Content := 'PORT=7431' + #13#10 +
       'DATABASE_URL=file:' + DataDir + '/db.sqlite' + #13#10 +
-      'SESSION_SECRET=' + GenerateRandomString(48) + #13#10 +
       'DEPLOY_TARGET=windows' + #13#10;
     SaveStringToFile(EnvPath, Content, False);
   end;
+  if not Icacls('"' + EnvPath + '" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F /Q') then
+    PermissionsFailed := True;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssInstall then
   begin
-    WriteEnvFileIfMissing;
+    // Before any file is copied, while the service is stopped.
+    if not LockDownDataFolder() then
+      PermissionsFailed := True;
+  end
+  else if CurStep = ssPostInstall then
+  begin
+    // [Run] has already started the service again.
+    ServiceStoppedBySetup := False;
+    if PermissionsFailed then
+      SuppressibleMsgBox('RackTemp is installed, but the permissions of its data could not be restricted: other users of this PC may be able to read ' + ExpandConstant('{commonappdata}') + '\RackTemp.',
+        mbError, MB_OK, IDOK);
+    if LinksFound <> '' then
+      SuppressibleMsgBox('These items in the RackTemp data folder are links to somewhere else. Their target was not touched. If you did not create them, delete them:' + #13#10 + LinksFound,
+        mbInformation, MB_OK, IDOK);
   end;
 end;
 
+// Asked before Inno's own "Are you sure you want to completely remove..."
+// question, so this only records the answer: the user can still cancel there.
+// The data is deleted in CurUninstallStepChanged, once the program is gone.
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
+  DeleteDataOnUninstall := False;
   if MsgBox('Do you want to keep the data (readings, sensors, thresholds, login) in ' + ExpandConstant('{commonappdata}') + '\RackTemp\data ?' + #13#10 + #13#10 +
      'Yes = keep the data (recommended, useful if you reinstall later).' + #13#10 +
      'No = delete everything along with the program.',
      mbConfirmation, MB_YESNO) = IDNO then
   begin
-    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    DeleteDataOnUninstall := True;
   end;
 end;
 
@@ -174,6 +393,17 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    // Before any file is removed: a running tray keeps its whole folder in
+    // use. [UninstallRun] then unregisters the service.
+    CloseTray;
+    StopService();
+    WaitForProgramFilesFree();
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RackTemp');
+  end
+  else if (CurUninstallStep = usPostUninstall) and DeleteDataOnUninstall then
+  begin
+    DelTree(ExpandConstant('{commonappdata}\RackTemp'), True, True, True);
+    // The tray's WebView2 profile (see InitializeWebViewAsync in MainForm.cs).
+    DelTree(ExpandConstant('{localappdata}\RackTemp'), True, True, True);
   end;
 end;

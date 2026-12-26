@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { requireAuth, requireAnyUser } from "../middleware/auth";
 import { logAudit } from "../services/auditLog";
+import { withLatestReading } from "../services/latestReading";
 
 export const sensorsRouter = Router();
 // Read routes are open to both roles (requireAnyUser); every mutating route
@@ -29,13 +30,9 @@ function redactForViewer<T extends { apiKey: string }>(sensor: T, role: string):
 }
 
 sensorsRouter.get("/", ah(async (req, res) => {
-  const sensors = await prisma.sensor.findMany({
-    include: {
-      threshold: true,
-      readings: { orderBy: { createdAt: "desc" }, take: 1 },
-    },
-    orderBy: { createdAt: "asc" },
-  });
+  const sensors = await withLatestReading(
+    await prisma.sensor.findMany({ include: { threshold: true }, orderBy: { createdAt: "asc" } })
+  );
   const role = (req.session as any)?.role;
   res.json(sensors.map((s) => redactForViewer(s, role)));
 }));

@@ -1,7 +1,7 @@
 import { FormEvent, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth, ApiError } from "../api/AuthContext";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import Logo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 import Footer from "../components/Footer";
@@ -16,6 +16,7 @@ export default function FirstLogin() {
   const [newPassword, setNewPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [bootstrapToken, setBootstrapToken] = useState("");
+  const [unreadable, setUnreadable] = useState<{ mfa: boolean; notifications: boolean } | null>(null);
   const [restoreBootstrapToken, setRestoreBootstrapToken] = useState("");
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +45,7 @@ export default function FirstLogin() {
       setRecoveryKey(res.recoveryKey);
       setMode("show-key");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -69,9 +70,11 @@ export default function FirstLogin() {
         const body = await res.json().catch(() => ({}));
         throw new ApiError(res.status, body.error ?? res.statusText);
       }
+      const body: { unreadable?: { mfa: boolean; notifications: boolean } } = await res.json().catch(() => ({}));
+      setUnreadable(body.unreadable ?? null);
       setMode("restore-done");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Network error");
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -115,10 +118,10 @@ export default function FirstLogin() {
             First login
           </div>
           <p className="subtitle">
-            Choose your final username and password to continue. You'll also need the setup token printed in
-            the server logs when it started — <code>docker compose logs</code> (Docker/Portainer),{" "}
-            <code>journalctl -u racktemp</code> (Linux), or <code>C:\ProgramData\RackTemp\service.log</code>{" "}
-            (Windows).
+            Choose your final username and password to continue. You'll also need the setup token. On
+            Windows, right-click the RackTemp icon near the clock and choose <strong>Copy setup token</strong>.
+            Otherwise it's in the server logs: <code>docker compose logs</code> (Docker/Portainer) or{" "}
+            <code>journalctl -u racktemp</code> (Linux).
           </p>
           <label>
             Setup token
@@ -127,7 +130,7 @@ export default function FirstLogin() {
               onChange={(e) => setBootstrapToken(e.target.value)}
               autoFocus
               required
-              placeholder="printed in the server logs at startup"
+              placeholder="see above where to find it"
             />
           </label>
           <label>
@@ -171,9 +174,9 @@ export default function FirstLogin() {
           <p className="subtitle">
             Upload a <code>.sqlite</code> file downloaded from Settings → Backup on another RackTemp
             installation. Username and password will be those from the backup, not admin/admin. You'll also
-            need the setup token printed in the server logs when it started —{" "}
-            <code>docker compose logs</code> (Docker/Portainer), <code>journalctl -u racktemp</code> (Linux),
-            or <code>C:\ProgramData\RackTemp\service.log</code> (Windows).
+            need the setup token. On Windows, right-click the RackTemp icon near the clock and choose{" "}
+            <strong>Copy setup token</strong>. Otherwise it's in the server logs:{" "}
+            <code>docker compose logs</code> (Docker/Portainer) or <code>journalctl -u racktemp</code> (Linux).
           </p>
           <label>
             Setup token
@@ -181,7 +184,7 @@ export default function FirstLogin() {
               value={restoreBootstrapToken}
               onChange={(e) => setRestoreBootstrapToken(e.target.value)}
               required
-              placeholder="printed in the server logs at startup"
+              placeholder="see above where to find it"
             />
           </label>
           <label>
@@ -237,6 +240,24 @@ export default function FirstLogin() {
             The server is restarting with the restored data. Reload the page in a few seconds and log in
             with the backup's credentials.
           </p>
+          {(unreadable?.mfa || unreadable?.notifications) && (
+            <div className="error" role="alert">
+              Part of this backup is encrypted with a key this server doesn't have. To fix it, copy the{" "}
+              <code>field-encryption-key</code> file from the old server's data folder into this one's and
+              restart RackTemp. Without it:
+              <ul>
+                {unreadable.mfa && (
+                  <li>
+                    two-factor codes won't be accepted: use "Forgot password" with your recovery key, which also
+                    turns two-factor off;
+                  </li>
+                )}
+                {unreadable.notifications && (
+                  <li>email/Telegram alerts won't be sent until you enter their passwords again in Settings.</li>
+                )}
+              </ul>
+            </div>
+          )}
           <button className="btn-primary" type="button" onClick={() => window.location.reload()} style={{ width: "100%" }}>
             Reload now
           </button>
