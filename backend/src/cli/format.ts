@@ -79,24 +79,45 @@ function timeLabel(time: number, span: number) {
   return span > 26 * 3600_000 ? `${two(d.getDate())}/${two(d.getMonth() + 1)} ${clock}` : clock;
 }
 
-// Plain ASCII, so it looks the same on any terminal. "*" is the average of the
-// readings that share a column, "-" a threshold.
-export function chart(readings: Reading[], options: ChartOptions): string[] {
-  const { metric, from, to } = options;
-  const width = Math.max(10, options.width - AXIS);
-  const height = Math.max(3, options.height - 2);
-  const sums = Array.from({ length: width }, () => ({ total: 0, count: 0 }));
+export interface Series {
+  symbol: string;
+  readings: Reading[];
+}
+
+export interface Cell {
+  text: string;
+  series: number; // -1: background
+  outside: boolean; // of the limits
+}
+
+export interface Plot {
+  rows: { label: string; cells: Cell[] }[];
+  axis: string[];
+}
+
+// Averages the readings of each column; null where there are none.
+export function columns(readings: Reading[], metric: Metric, from: number, to: number, width: number, choose = average) {
+  const buckets = Array.from({ length: width }, (): number[] => []);
   for (const r of readings) {
     const value = r[metric];
     const time = Date.parse(r.createdAt);
     if (value == null || time < from || time > to) continue;
-    const column = sums[Math.min(width - 1, Math.floor(((time - from) / (to - from)) * width))];
-    column.total += value;
-    column.count++;
+    buckets[Math.min(width - 1, Math.floor(((time - from) / (to - from)) * width))].push(value);
   }
-  const values = sums.map((c) => (c.count ? c.total / c.count : null));
-  const known = values.filter((v) => v !== null);
-  if (!known.length) return ["No readings in this period."];
+  return buckets.map((b) => (b.length ? choose(b) : null));
+}
+
+const average = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+
+// Plain ASCII, so it looks the same on any terminal. Series that come later
+// cover the earlier ones; "-" is a limit. Null without any reading.
+export function plot(series: Series[], options: ChartOptions): Plot | null {
+  const { metric, from, to } = options;
+  const width = Math.max(10, options.width - AXIS);
+  const height = Math.max(3, options.height - 2);
+  const values = series.map((s) => columns(s.readings, metric, from, to, width));
+  const known = values.flat().filter((v) => v !== null);
+  if (!known.length) return null;
 
   let low = Math.min(...known);
   let high = Math.max(...known);
@@ -105,23 +126,38 @@ export function chart(readings: Reading[], options: ChartOptions): string[] {
   low -= extra;
   high += extra;
   const rowOf = (v: number) => Math.round(((high - v) / (high - low)) * (height - 1));
+  const [min, max] = options.limits ?? [];
 
-  const grid = Array.from({ length: height }, () => Array<string>(width).fill(" "));
-  for (const limit of options.limits ?? []) {
-    if (limit != null && limit >= low && limit <= high) grid[rowOf(limit)].fill("-");
+  const grid = Array.from({ length: height }, () => Array.from({ length: width }, (): Cell => ({ text: " ", series: -1, outside: false })));
+  for (const limit of [min, max]) {
+    if (limit != null && limit >= low && limit <= high) for (const cell of grid[rowOf(limit)]) cell.text = "-";
   }
-  values.forEach((v, x) => {
-    if (v !== null) grid[rowOf(v)][x] = "*";
-  });
+  values.forEach((column, index) =>
+    column.forEach((v, x) => {
+      if (v !== null) grid[rowOf(v)][x] = { text: series[index].symbol, series: index, outside: (max != null && v > max) || (min != null && v < min) };
+    }),
+  );
 
-  const lines = grid.map((row, y) => {
-    const label = y === 0 || y === height - 1 || y === Math.floor((height - 1) / 2);
+  const rows = grid.map((cells, y) => {
+    const labelled = y === 0 || y === height - 1 || y === Math.floor((height - 1) / 2);
     const value = high - (y / (height - 1)) * (high - low);
-    return `${(label ? value.toFixed(1) : "").padStart(AXIS - 2)} |${row.join("")}`.trimEnd();
+    return { label: `${(labelled ? value.toFixed(1) : "").padStart(AXIS - 2)} |`, cells };
   });
   const start = timeLabel(from, to - from);
   const end = timeLabel(to, to - from);
-  lines.push(`${" ".repeat(AXIS - 1)}+${"-".repeat(width)}`);
-  lines.push(" ".repeat(AXIS) + start + end.padStart(Math.max(end.length + 1, width - start.length)));
-  return lines;
+  return {
+    rows,
+    axis: [
+      `${" ".repeat(AXIS - 1)}+${"-".repeat(width)}`,
+      " ".repeat(AXIS) + start + end.padStart(Math.max(end.length + 1, width - start.length)),
+    ],
+  };
+}
+
+export const NO_READINGS = "No readings in this period.";
+
+export function chart(readings: Reading[], options: ChartOptions): string[] {
+  const result = plot([{ symbol: "*", readings }], options);
+  if (!result) return [NO_READINGS];
+  return [...result.rows.map((r) => (r.label + r.cells.map((c) => c.text).join("")).trimEnd()), ...result.axis];
 }

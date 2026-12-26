@@ -9,7 +9,9 @@ import { findSensor, limitsFrom, run } from "../src/cli/commands";
 import { chart, clean, statusOf } from "../src/cli/format";
 import { firmwareVersion } from "../src/cli/settings";
 import { UsageError } from "../src/cli/shared";
-import { initialState, screen } from "../src/cli/tui";
+import { cardLayout, gauge, sparkline } from "../src/cli/cards";
+import { paint, plain } from "../src/cli/style";
+import { comparedIds, historyKey, initialState, ordered, screen, State, wantedHistory } from "../src/cli/view";
 import { prisma } from "../src/db";
 import { resolveTlsCert } from "../src/services/tls";
 import { ADMIN_PASSWORD, ADMIN_USERNAME, buildApp, createAdmin, resetDb } from "./helpers";
@@ -77,27 +79,92 @@ describe("arguments", () => {
 });
 
 describe("full screen", () => {
+  const SIZES = [[80, 24], [40, 12], [200, 60], [30, 8], [27, 20]] as const;
+
+  function stateWith(sensors: Sensor[]): State {
+    const state = { ...initialState(), sensors, sensorId: sensors[0]?.id ?? null, updatedAt: NOW };
+    for (const s of sensors) state.history.set(historyKey(s.id, 24), s.readings ?? []);
+    return state;
+  }
+  const many = (count: number) => Array.from({ length: count }, (_, i) => sensor(`Sensor ${i} with quite a long name`, 20));
+
   it("always fills the terminal exactly", () => {
-    const state = initialState();
-    state.sensors = Array.from({ length: 50 }, (_, i) => sensor(`Sensor ${i} with quite a long name`, 20 + i));
-    state.sensorId = "id-Sensor 49 with quite a long name";
-    state.updatedAt = NOW;
-    for (const view of ["list", "detail", "devices", "help"] as const) {
-      for (const [cols, rows] of [[80, 24], [40, 12], [200, 60]]) {
-        const lines = screen({ ...state, view, readings: state.sensors[0].readings! }, cols, rows, NOW);
-        expect(lines).toHaveLength(rows);
-        expect(lines.every((l) => l.text.length === cols)).toBe(true);
+    const lists = [[], many(1), many(6), many(60), [sensor("hot", 35), sensor("gone", 20, 500), sensor("new", null)]];
+    for (const sensors of lists) {
+      for (const view of ["main", "detail", "devices", "help"] as const) {
+        for (const layout of ["cards", "table", "compare"] as const) {
+          for (const [cols, rows] of SIZES) {
+            const lines = screen({ ...stateWith(sensors), view, layout }, cols, rows, NOW).map(plain);
+            expect(lines).toHaveLength(rows);
+            expect(lines.filter((l) => l.length !== cols), `${view} ${layout} ${cols}x${rows}`).toEqual([]);
+          }
+        }
       }
     }
   });
 
-  it("keeps the selected sensor visible and never shows a key", () => {
-    const state = initialState();
-    state.sensors = Array.from({ length: 50 }, (_, i) => sensor(`Sensor ${i}`, 20));
-    state.sensorId = "id-Sensor 49";
-    const lines = screen(state, 80, 24, NOW);
-    expect(lines.find((l) => l.style === "reverse" && l.text.includes("Sensor 49"))).toBeTruthy();
-    expect(JSON.stringify(lines)).not.toContain("secret-key");
+  it("uses only plain ASCII", () => {
+    const sensors = [sensor("hot", 35), sensor("ok", 20), sensor("gone", 20, 500), sensor("new", null)];
+    for (const layout of ["cards", "table", "compare"] as const) {
+      expect(screen({ ...stateWith(sensors), layout }, 100, 40, NOW).map(plain).join("")).toMatch(/^[\x20-\x7e]*$/);
+    }
+  });
+
+  it("keeps the selected sensor visible in every layout and never shows a key", () => {
+    const state = stateWith(many(60));
+    for (const s of state.sensors) {
+      for (const layout of ["cards", "table", "compare"] as const) {
+        for (const [cols, rows] of [[80, 24], [40, 12]] as const) {
+          const lines = screen({ ...state, layout, sensorId: s.id }, cols, rows, NOW);
+          expect(lines.slice(1).some((l) => l.some((span) => span.style === "reverse" && span.text.includes(s.name.slice(0, 9)))), `${s.name} ${layout}`).toBe(true);
+          expect(JSON.stringify(lines)).not.toContain("secret-key");
+        }
+      }
+    }
+  });
+
+  it("puts what needs attention first, and says why", () => {
+    const state = stateWith([sensor("ok", 20), sensor("new", null), sensor("gone", 20, 500), sensor("hot", 35)]);
+    expect(ordered(state, NOW).map((s) => s.name)).toEqual(["hot", "gone", "ok", "new"]);
+    expect(ordered({ ...state, byName: true }, NOW).map((s) => s.name)).toEqual(["gone", "hot", "new", "ok"]);
+    const text = screen(state, 120, 40, NOW).map(plain).join("\n");
+    expect(text).toContain("35.0 C is above 30 C");
+    expect(text).toMatch(/#= hot =+ ALARM #/);
+    expect(text).toMatch(/\+~ gone ~+ OFFLINE \+/);
+  });
+
+  it("shares the space between the cards", () => {
+    expect(cardLayout(6, 80, 21)).toMatchObject({ compact: false, perRow: 3, width: 26, traceRows: 4 });
+    expect(cardLayout(12, 160, 37)).toMatchObject({ perRow: 4, width: 39 });
+    expect(cardLayout(6, 40, 9)).toMatchObject({ compact: true, visibleRows: 4 });
+  });
+
+  it("places the value on the gauge", () => {
+    expect(plain(gauge(23, 18, 28, "ok", 24))).toBe("18 <<<|.....O....|>>> 28");
+    expect(plain(gauge(99, 18, 28, "alarm", 24))).toMatch(/>>! 28$/);
+    expect(plain(gauge(-5, 18, 28, "alarm", 24))).toMatch(/^18 !<</);
+    expect(plain(gauge(20, null, 28, "ok", 24))).toMatch(/^\.+O\.+\|>+ 28$/);
+  });
+
+  it("keeps a short peak visible in the last 24 hours", () => {
+    const readings = Array.from({ length: 1440 }, (_, i) => ({ temperature: i === 700 ? 40 : 20, humidity: null, rssi: null, createdAt: new Date(NOW - i * 60_000).toISOString() }));
+    const lines = sparkline(readings, "temperature", null, 30, 22, 3, NOW);
+    expect(lines.flat().filter((s) => s.style === "alarm").map((s) => s.text)).toEqual(["'"]);
+    expect(lines.every((l) => plain(l).length === 22)).toBe(true);
+  });
+
+  it("compares at most eight sensors and loads only what is on screen", () => {
+    const state = stateWith(many(60));
+    expect(comparedIds(state, NOW)).toHaveLength(8);
+    expect(wantedHistory({ ...state, layout: "compare" }, 80, 24, NOW)).toHaveLength(8);
+    expect(wantedHistory(state, 80, 24, NOW)).toHaveLength(9);
+    expect(wantedHistory({ ...state, layout: "table" }, 80, 24, NOW)).toEqual([]);
+  });
+
+  it("writes colours only when wanted", () => {
+    expect(paint([{ text: "x", style: "alarm" }], true)).toBe("\x1b[1;31mx\x1b[0m");
+    expect(paint([{ text: "x", style: "alarm" }], false)).toBe("x");
+    expect(paint([{ text: "x", style: "reverse" }], false)).toBe("\x1b[7mx\x1b[0m");
   });
 });
 
