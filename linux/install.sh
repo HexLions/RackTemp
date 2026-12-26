@@ -55,26 +55,6 @@ cp -r "$SCRIPT_DIR/backend/prisma" "$INSTALL_DIR/backend/"
 cp "$SCRIPT_DIR/backend/prisma.config.ts" "$INSTALL_DIR/backend/"
 cp "$SCRIPT_DIR/backend/package.json" "$INSTALL_DIR/backend/package.json"
 
-# Only the headless edition has the command. Removed first, so installing the
-# other edition over it leaves nothing behind. Never touches a file of others.
-if grep -qs "$INSTALL_DIR/" "$COMMAND"; then
-  rm -f "$COMMAND"
-fi
-HEADLESS=0
-if [ ! -d "$SCRIPT_DIR/backend/public" ]; then
-  HEADLESS=1
-  if [ -e "$COMMAND" ]; then
-    echo "$COMMAND is already there and isn't ours, leaving it alone." >&2
-  else
-    echo "== Command $COMMAND =="
-    cat > "$COMMAND" <<EOF
-#!/bin/sh
-exec "$INSTALL_DIR/node/bin/node" "$INSTALL_DIR/backend/dist/cli/index.js" "\$@"
-EOF
-    chmod 755 "$COMMAND"
-  fi
-fi
-
 echo "== Data in $DATA_DIR =="
 mkdir -p "$DATA_DIR"
 
@@ -90,6 +70,32 @@ EOF
   chmod 600 "$ENV_FILE"
 else
   echo "Existing .env, leaving it alone (update, not first install)."
+fi
+
+# Only the headless edition has the command. Removed first, so installing the
+# other edition over it leaves nothing behind. The mark tells our file from
+# anything else with the same name.
+MARK="# Written by RackTemp's install.sh"
+if grep -qsF "$MARK" "$COMMAND"; then
+  rm -f "$COMMAND"
+fi
+HEADLESS=0
+if [ ! -d "$SCRIPT_DIR/backend/public" ]; then
+  HEADLESS=1
+  if [ -e "$COMMAND" ]; then
+    echo "$COMMAND is already there and isn't ours, leaving it alone. Use this instead:" >&2
+    echo "  $INSTALL_DIR/node/bin/node $INSTALL_DIR/backend/dist/cli/index.js" >&2
+  else
+    echo "== Command $COMMAND =="
+    # The port is copied here because normal users can't read .env.
+    PORT="$(sed -n 's/^PORT=\([0-9]*\).*/\1/p' "$ENV_FILE" | tail -n 1)"
+    cat > "$COMMAND" <<EOF
+#!/bin/sh
+$MARK
+PORT="\${PORT:-${PORT:-7431}}" exec "$INSTALL_DIR/node/bin/node" "$INSTALL_DIR/backend/dist/cli/index.js" "\$@"
+EOF
+    chmod 755 "$COMMAND"
+  fi
 fi
 
 # racktemp only needs to run the program, not modify it — root:root on
@@ -124,7 +130,11 @@ elif command -v firewall-cmd >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Done. RackTemp at https://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):7431"
+if [ "$HEADLESS" -eq 1 ]; then
+  echo "Done. RackTemp is running, without web pages."
+else
+  echo "Done. RackTemp at https://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):7431"
+fi
 echo "Status:     systemctl status racktemp"
 echo "Log:        journalctl -u racktemp -f"
 if [ "$HEADLESS" -eq 1 ]; then

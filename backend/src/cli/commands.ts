@@ -1,13 +1,13 @@
+import { X509Certificate } from "crypto";
 import fs from "fs";
 import path from "path";
 import { pipeline } from "stream/promises";
 import { parseArgs } from "util";
-import { resolveDataDir } from "../services/dbPath";
-import { Api, ApiError, Device, Reading, Sensor, Threshold } from "./api";
+import { Api, ApiError, Device, Reading, Sensor, Threshold, dataDirs } from "./api";
 import { ago, chart, clean, degrees, isMuted, percent, range, statusOf, table } from "./format";
 import { ask, askNewPassword, confirm } from "./prompt";
 import { SETTINGS_HELP, runSettings } from "./settings";
-import { UsageError, number, print } from "./shared";
+import { UsageError, checkLimits, number, print } from "./shared";
 import { runTui } from "./tui";
 
 export const HELP = `RackTemp from the terminal. Run it on the machine where RackTemp runs.
@@ -17,7 +17,7 @@ export const HELP = `RackTemp from the terminal. Run it on the machine where Rac
 First steps
   setup [--restore FILE]            first access: choose username and password,
                                     or start from a backup
-  login [--viewer]                  log in; stays valid for a day
+  login [--viewer]                  log in; lasts a day, unless the server says otherwise
   logout
   password                          change your password
 
@@ -42,6 +42,7 @@ Sensors (SENSOR is its name, or the first letters of it)
 Server
   backup [FILE]                     save a copy of the database
   network                           addresses and certificate fingerprint for the sensors
+  trust                             accept the server's new certificate after renewing it
   update-check
   version
 
@@ -99,7 +100,7 @@ export function limitsFrom(values: Record<string, unknown>): Partial<Threshold> 
 }
 
 function readSetupToken(): string | null {
-  const dirs = [process.env.SETUP_TOKEN_DIR, resolveDataDir(), "/var/lib/racktemp/data"];
+  const dirs = [process.env.SETUP_TOKEN_DIR, ...dataDirs()];
   for (const dir of dirs) {
     if (!dir) continue;
     try {
@@ -298,6 +299,7 @@ export async function run(argv: string[], api = new Api()): Promise<number> {
     case "limits": {
       const sensor = findSensor(await listSensors(), rest[0]);
       const changes = limitsFrom(values);
+      checkLimits({ ...sensor.threshold, ...changes });
       const t = Object.keys(changes).length
         ? await api.put<Threshold>(`/api/sensors/${sensor.id}/threshold`, changes)
         : sensor.threshold;
@@ -308,7 +310,7 @@ export async function run(argv: string[], api = new Api()): Promise<number> {
     case "mute": {
       const sensor = findSensor(await listSensors(), rest[0]);
       const hours = number(rest[1] ?? "", "hours");
-      if (hours < 0) throw new UsageError("hours can't be negative");
+      if (hours < 0 || hours > 24 * 365) throw new UsageError("hours go from 0 to 8760, a year");
       const mutedUntil = hours ? new Date(Date.now() + hours * 3600_000).toISOString() : null;
       await api.put(`/api/sensors/${sensor.id}/threshold`, { mutedUntil });
       console.log(mutedUntil ? `No alerts for ${clean(sensor.name)} until ${new Date(mutedUntil).toLocaleString("sv")}.` : `Alerts for ${clean(sensor.name)} are active again.`);
@@ -340,6 +342,10 @@ export async function run(argv: string[], api = new Api()): Promise<number> {
       }
       return 0;
     }
+
+    case "trust":
+      console.log(`Trusted certificate: ${new X509Certificate(await api.trust()).fingerprint256}`);
+      return 0;
 
     case "update-check": {
       const u = await api.get<{ currentVersion: string; latestVersion: string; updateAvailable: boolean; releaseUrl: string }>("/api/system/update-check");

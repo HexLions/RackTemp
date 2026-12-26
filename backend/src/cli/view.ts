@@ -9,6 +9,7 @@ export const MAX_SERIES = 8;
 const LEGEND_WIDTH = 26;
 
 export interface State {
+  isAdmin: boolean;
   view: "main" | "detail" | "devices" | "help";
   layout: Layout;
   sensors: Sensor[];
@@ -30,6 +31,7 @@ export interface State {
 }
 
 export const initialState = (): State => ({
+  isAdmin: true,
   view: "main",
   layout: "cards",
   sensors: [],
@@ -214,7 +216,7 @@ function compareLines(sensors: Sensor[], state: State, cols: number, room: numbe
 
 function mainLines(state: State, cols: number, room: number, now: number): Line[] {
   if (!state.sensors.length)
-    return [line(state.updatedAt ? "No sensors yet. Press d for the ones found on the network, a to add one." : "Loading...")];
+    return [line(state.updatedAt ? `No sensors yet.${state.isAdmin ? " Press d for the ones found on the network, a to add one." : ""}` : "Loading...")];
   const sensors = ordered(state, now);
   if (state.layout === "table") return tableLines(sensors, state, cols, room, now);
   if (state.layout === "compare") return compareLines(sensors, state, cols, room, now);
@@ -263,10 +265,10 @@ function deviceLines(state: State, room: number, now: number): Line[] {
 function keys(state: State, cols: number): string {
   if (state.view === "help") return "esc back";
   if (state.view === "devices") return "esc back  enter add this one";
-  if (state.view === "detail") return "esc back  t temp/hum  +/- period  l limits  m mute  ? help";
+  if (state.view === "detail") return `esc back  t temp/hum  +/- period  ${state.isAdmin ? "l limits  m mute  " : ""}? help`;
   if (cols < 70) return "enter open  v view  ? help  q quit";
   if (state.layout === "compare") return "arrows choose  space show/hide  t temp/hum  +/- period  v view  ? help  q quit";
-  return "arrows move  enter open  t temp/hum  o order  v view  a add  ? help  q quit";
+  return `arrows move  enter open  t temp/hum  o order  v view  ${state.isAdmin ? "a add  " : ""}? help  q quit`;
 }
 
 function footnote(state: State): string {

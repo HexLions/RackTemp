@@ -1,6 +1,7 @@
 import readline from "readline";
 import type { Api, Device, Reading, Sensor } from "./api";
 import { clean, isMuted } from "./format";
+import { checkLimits } from "./shared";
 import { paint } from "./style";
 import { LAYOUTS, MAX_SERIES, comparedIds, historyKey, initialState, ordered, screen, selectedSensor, step, wantedHistory } from "./view";
 
@@ -9,6 +10,7 @@ const REFRESH_MS = 5_000;
 // one is added to what is already here.
 const HISTORY_MS = 5 * 60_000;
 const HISTORY_AT_ONCE = 3;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 const PERIODS = [1, 6, 24, 168, 720];
 
 export async function runTui(api: Api): Promise<void> {
@@ -48,9 +50,10 @@ export async function runTui(api: Api): Promise<void> {
         await Promise.all(
           due.slice(0, HISTORY_AT_ONCE).map(async ([id, hours]) => {
             const key = historyKey(id, hours);
-            // Also when it fails: the next try is at the next round, not at once.
-            loadedAt.set(key, Date.now());
+            // If it fails, the next try is in half a minute.
+            loadedAt.set(key, Date.now() - HISTORY_MS + 30_000);
             state.history.set(key, await api.get<Reading[]>(`/api/sensors/${id}/readings?hours=${hours}`));
+            loadedAt.set(key, Date.now());
           }),
         );
         draw();
@@ -70,11 +73,10 @@ export async function runTui(api: Api): Promise<void> {
     }
   };
 
-  let isAdmin = true;
   const refresh = async () => {
     state.sensors = await api.get<Sensor[]>("/api/sensors");
     if (!selectedSensor(state) && state.view !== "detail") state.sensorId = ordered(state)[0]?.id ?? null;
-    if (isAdmin) state.devices = await api.get<Device[]>("/api/discovery");
+    if (state.isAdmin) state.devices = await api.get<Device[]>("/api/discovery");
     state.deviceIndex = Math.max(0, Math.min(state.deviceIndex, state.devices.length - 1));
     addLatest();
     state.updatedAt = Date.now();
@@ -83,13 +85,18 @@ export async function runTui(api: Api): Promise<void> {
 
   const attempt = async (action: () => Promise<void>) => {
     try {
-      await action();
+      try {
+        await action();
+      } catch (err) {
+        state.problem = clean((err as Error).message);
+        if (state.problem === "session expired" || state.problem === "not authenticated") finish(err as Error);
+      }
+      draw();
+      void loadHistory();
     } catch (err) {
-      state.problem = clean((err as Error).message);
-      if (state.problem === "session expired" || state.problem === "not authenticated") finish(err as Error);
+      // Drawing itself failed: leave, so the terminal is put back in order.
+      finish(err as Error);
     }
-    draw();
-    void loadHistory();
   };
 
   const question = (label: string, value: string, then: (value: string) => Promise<void>) => {
@@ -164,8 +171,8 @@ export async function runTui(api: Api): Promise<void> {
         else state.message = `No more than ${MAX_SERIES} together: hide another one first.`;
       }
       if (name === "return" && selectedSensor(state)) state.view = "detail";
-      if (text === "a" && isAdmin) addSensor();
-      if (text === "d" && isAdmin) state.view = "devices";
+      if (text === "a" && state.isAdmin) addSensor();
+      if (text === "d" && state.isAdmin) state.view = "devices";
       return;
     }
 
@@ -179,7 +186,7 @@ export async function runTui(api: Api): Promise<void> {
 
     const sensor = selectedSensor(state);
     if (state.view !== "detail" || !sensor) return;
-    if (!isAdmin) return;
+    if (!state.isAdmin) return;
     const url = `/api/sensors/${sensor.id}`;
     if (text === "m") {
       const muted = isMuted(sensor);
@@ -188,7 +195,7 @@ export async function runTui(api: Api): Promise<void> {
       await refresh();
     }
     if (text === "n") {
-      question("New name: ", sensor.name, async (value) => {
+      question("New name: ", clean(sensor.name), async (value) => {
         if (value.trim()) await api.put(url, { name: value.trim() });
         await refresh();
       });
@@ -205,7 +212,9 @@ export async function runTui(api: Api): Promise<void> {
       question("Lowest temperature, empty for none: ", String(t?.minTemp ?? ""), async (low) => {
         const minTemp = limit(low);
         question("Highest temperature, empty for none: ", String(t?.maxTemp ?? ""), async (high) => {
-          await api.put(`${url}/threshold`, { minTemp, maxTemp: limit(high) });
+          const maxTemp = limit(high);
+          checkLimits({ minTemp, maxTemp });
+          await api.put(`${url}/threshold`, { minTemp, maxTemp });
           state.message = "Limits saved.";
           await refresh();
         });
@@ -229,15 +238,14 @@ export async function runTui(api: Api): Promise<void> {
   stdin.resume();
   stdin.on("keypress", onKeypress);
   stdout.on("resize", draw);
-  process.on("SIGTERM", onSignal);
-  process.on("SIGHUP", onSignal);
+  for (const signal of SIGNALS) process.on(signal, onSignal);
   // Second screen, no line wrapping, no cursor: all undone below.
   stdout.write("\x1b[?1049h\x1b[?7l\x1b[?25l");
   try {
     draw();
     queue = queue.then(() =>
       attempt(async () => {
-        isAdmin = (await api.get<{ role: string }>("/api/auth/me")).role === "admin";
+        state.isAdmin = (await api.get<{ role: string }>("/api/auth/me")).role === "admin";
         await refresh();
       }),
     );
@@ -247,8 +255,7 @@ export async function runTui(api: Api): Promise<void> {
     clearInterval(timer);
     stdin.off("keypress", onKeypress);
     stdout.off("resize", draw);
-    process.off("SIGTERM", onSignal);
-    process.off("SIGHUP", onSignal);
+    for (const signal of SIGNALS) process.off(signal, onSignal);
     stdin.setRawMode(false);
     stdin.pause();
     stdout.write("\x1b[?25h\x1b[?7h\x1b[?1049l");

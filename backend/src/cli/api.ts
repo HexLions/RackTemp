@@ -3,6 +3,9 @@ import https from "https";
 import type { IncomingMessage } from "http";
 import os from "os";
 import path from "path";
+import tls from "tls";
+import { X509Certificate } from "crypto";
+import { resolveDataDir } from "../services/dbPath";
 
 // Talks to the RackTemp server on this same machine through the same API the
 // web pages use, so every check and permission stays in one place.
@@ -57,46 +60,124 @@ export interface Device {
   lastSeenAt: string;
 }
 
-function sessionFile() {
-  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(base, "racktemp", "session.json");
+// Where the server keeps its files. The first is right in Docker, the second
+// for the Linux package, whose service has the path in its own settings.
+export const dataDirs = () => [resolveDataDir(), "/var/lib/racktemp/data"];
+
+function configDir() {
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "racktemp");
+}
+
+interface Session {
+  cookies: Record<string, string>;
+  expires: number;
 }
 
 export class Api {
-  private cookies: Record<string, string> = {};
+  private session: Session = { cookies: {}, expires: 0 };
+  private certificate: string | undefined;
+  private warned = false;
 
   constructor(
     readonly port = Number(process.env.PORT) || 7431,
-    private readonly file = sessionFile(),
+    private readonly dir = configDir(),
+    private readonly serverDirs = dataDirs(),
   ) {
     try {
-      this.cookies = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      const saved = JSON.parse(fs.readFileSync(this.sessionFile, "utf8")) as Session;
+      if (saved.expires > Date.now()) this.session = saved;
     } catch {
       // No session yet, or an unreadable one: log in again.
     }
   }
 
-  private save() {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file, JSON.stringify(this.cookies), { mode: 0o600 });
+  private get sessionFile() {
+    return path.join(this.dir, "session.json");
+  }
+  private get certificateFile() {
+    return path.join(this.dir, "server.pem");
+  }
+
+  // Never throws: by now the server has done its part, and its answer may hold
+  // something shown only once, like a recovery key.
+  private write(file: string, content: string) {
+    const temporary = `${file}.${process.pid}`;
+    try {
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      fs.rmSync(temporary, { force: true });
+      fs.writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
+      // Whole or not at all, and a link in its place is replaced, not followed.
+      fs.renameSync(temporary, file);
+    } catch (err) {
+      if (!this.warned) console.error(`racktemp: can't write in ${this.dir} (${(err as NodeJS.ErrnoException).code}), the login won't be remembered`);
+      this.warned = true;
+    }
   }
 
   forget() {
-    this.cookies = {};
-    fs.rmSync(this.file, { force: true });
+    this.session = { cookies: {}, expires: 0 };
+    try {
+      fs.rmSync(this.sessionFile, { force: true });
+    } catch {
+      // The folder can't be written: nothing was saved there either.
+    }
   }
 
   private readCookies(res: IncomingMessage) {
     const received = res.headers["set-cookie"];
     if (!received) return;
-    for (const line of received) {
-      const pair = line.split(";")[0];
+    for (const text of received) {
+      const [pair, ...attributes] = text.split(";");
       const at = pair.indexOf("=");
       const value = pair.slice(at + 1);
-      if (value) this.cookies[pair.slice(0, at)] = value;
-      else delete this.cookies[pair.slice(0, at)];
+      if (value) this.session.cookies[pair.slice(0, at)] = value;
+      else delete this.session.cookies[pair.slice(0, at)];
+      const expires = attributes.find((x) => /^\s*expires=/i.test(x));
+      if (value && expires) this.session.expires = Date.parse(expires.slice(expires.indexOf("=") + 1));
     }
-    this.save();
+    this.write(this.sessionFile, JSON.stringify(this.session));
+  }
+
+  // While RackTemp is stopped any user of this machine could listen on its port
+  // and collect passwords. So nothing is sent before checking the certificate:
+  // against the server's own file for those who can read it, else against the
+  // one seen the first time.
+  private async trusted(): Promise<string> {
+    if (this.certificate) return this.certificate;
+    for (const file of [...this.serverDirs.map((dir) => path.join(dir, "tls", "cert.pem")), this.certificateFile]) {
+      try {
+        return (this.certificate = fs.readFileSync(file, "utf8"));
+      } catch {
+        // Not here, or not ours to read.
+      }
+    }
+    return this.trust();
+  }
+
+  // Takes the certificate the server shows now as the right one.
+  async trust(): Promise<string> {
+    const socket = await this.connect();
+    this.certificate = new X509Certificate(socket.getPeerCertificate().raw).toString();
+    socket.destroy();
+    this.write(this.certificateFile, this.certificate);
+    return this.certificate;
+  }
+
+  // Opens the connection and sends nothing on it. Node's own check is off
+  // because it would also refuse the right certificate once expired: the
+  // server keeps using its own until somebody renews it.
+  private connect(): Promise<tls.TLSSocket> {
+    return new Promise((resolve, reject) => {
+      const socket = tls.connect({ host: HOST, port: this.port, rejectUnauthorized: false }, () => {
+        socket.setTimeout(0);
+        socket.removeAllListeners("error");
+        resolve(socket);
+      });
+      socket.setTimeout(TIMEOUT_MS, () => socket.destroy(new Error("RackTemp took too long to answer")));
+      socket.on("error", (err: NodeJS.ErrnoException) =>
+        reject(err.code === "ECONNREFUSED" ? new Error(`RackTemp isn't answering on port ${this.port}. Is it running?`) : err),
+      );
+    });
   }
 
   // The answer as it arrives, for downloads. Rejects on an error status.
@@ -112,24 +193,22 @@ export class Api {
       body = Buffer.from(JSON.stringify(data));
     }
     if (body) headers["Content-Length"] = body.length;
-    const cookie = Object.entries(this.cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+    const cookie = Object.entries(this.session.cookies).map(([k, v]) => `${k}=${v}`).join("; ");
     if (cookie) headers.Cookie = cookie;
 
+    const expected = new X509Certificate(await this.trusted()).raw;
+    const socket = await this.connect();
+    if (!socket.getPeerCertificate().raw.equals(expected)) {
+      socket.destroy();
+      throw new Error("the server's certificate isn't the expected one, so nothing was sent. If you renewed it, restart RackTemp and run: racktemp trust");
+    }
     const res = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = https.request(
-        // The certificate is self-signed, and this connection never leaves
-        // the machine: there's nobody in between to check for.
-        { host: HOST, port: this.port, path: url, method, headers, rejectUnauthorized: false, timeout: TIMEOUT_MS },
+        { host: HOST, port: this.port, path: url, method, headers, createConnection: () => socket, timeout: TIMEOUT_MS },
         resolve,
       );
       req.on("timeout", () => req.destroy(new Error("RackTemp took too long to answer")));
-      req.on("error", (err: NodeJS.ErrnoException) =>
-        reject(
-          err.code === "ECONNREFUSED"
-            ? new Error(`RackTemp isn't answering on port ${this.port}. Is it running?`)
-            : err,
-        ),
-      );
+      req.on("error", reject);
       req.end(body);
     });
     this.readCookies(res);

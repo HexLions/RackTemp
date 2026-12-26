@@ -290,7 +290,7 @@ export async function runSettings(api: Api, command: string, args: string[], opt
     case "renew-certificate":
       if (!options.yes && !(await confirm("Sensors that have the old fingerprint stop sending until you change it on each of them. Go on?"))) return 1;
       await api.post("/api/system/https-settings/regenerate-cert");
-      console.log("Done. Restart RackTemp to use it. The new fingerprint: racktemp network");
+      console.log("Done. Restart RackTemp to use it, then run: racktemp trust");
       return 0;
 
     case "audit": {

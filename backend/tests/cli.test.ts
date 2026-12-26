@@ -184,7 +184,7 @@ describe("commands against a server", () => {
     await resetDb();
     await createAdmin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "racktemp-cli-"));
-    api = new Api((server.address() as AddressInfo).port, path.join(dir, "session.json"));
+    api = new Api((server.address() as AddressInfo).port, dir, []);
     await api.post("/api/auth/login", { username: ADMIN_USERNAME, password: ADMIN_PASSWORD });
     output = [];
     vi.spyOn(console, "log").mockImplementation((line) => void output.push(String(line)));
@@ -197,11 +197,47 @@ describe("commands against a server", () => {
   it("keeps the session in a file only its user can read", async () => {
     const file = path.join(dir, "session.json");
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    const again = new Api(api.port, file);
+    const again = new Api(api.port, dir, []);
     expect(await again.get("/api/auth/me")).toMatchObject({ role: "admin" });
     expect(await run(["logout"], again)).toBe(0);
     expect(fs.existsSync(file)).toBe(false);
     await expect(again.get("/api/auth/me")).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("sends nothing to a program with another certificate", async () => {
+    const requests: string[] = [];
+    const { generate } = await import("selfsigned");
+    const pems = await generate([{ name: "commonName", value: "rack-temp-monitor" }]);
+    const fake = https.createServer({ key: pems.private, cert: pems.cert }, (req, res) => {
+      requests.push(String(req.headers.cookie));
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve));
+    const port = (fake.address() as AddressInfo).port;
+    await expect(new Api(port, dir, []).get("/api/auth/me")).rejects.toThrow(/certificate isn't the expected one/);
+    expect(requests).toEqual([]);
+    // Until told that it's the right one.
+    const api2 = new Api(port, dir, []);
+    await api2.trust();
+    await api2.get("/");
+    expect(requests).toHaveLength(1);
+    fake.close();
+  });
+
+  it("still answers when the login can't be saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = path.join(dir, "not-a-folder");
+    fs.writeFileSync(file, "");
+    const unsaved = new Api(api.port, file, []);
+    expect(await unsaved.post("/api/auth/login", { username: ADMIN_USERNAME, password: ADMIN_PASSWORD })).toMatchObject({ ok: true });
+    expect(console.error).toHaveBeenCalledOnce();
+  });
+
+  it("refuses limits the wrong way round, also against a saved one", async () => {
+    await run(["sensors", "add", "A"], api);
+    await run(["limits", "A", "--max-temp", "20"], api);
+    await expect(run(["limits", "A", "--min-temp", "30"], api)).rejects.toThrow(UsageError);
+    await expect(run(["mute", "A", "1e10"], api)).rejects.toThrow(UsageError);
   });
 
   it("adds a sensor, sets its limits and reports an alarm", async () => {

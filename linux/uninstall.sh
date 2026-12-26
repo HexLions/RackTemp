@@ -16,7 +16,7 @@ systemctl daemon-reload
 
 echo "== Removing /opt/racktemp =="
 rm -rf /opt/racktemp
-if grep -qs "/opt/racktemp/" /usr/local/bin/racktemp; then
+if grep -qsF "# Written by RackTemp's install.sh" /usr/local/bin/racktemp; then
   rm -f /usr/local/bin/racktemp
 fi
 
