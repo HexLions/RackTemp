@@ -347,8 +347,8 @@ authRouter.post("/restore-backup", ...requireFirstLoginSession, restoreUpload.si
 
   res.json({ ok: true, restarting: true, unreadable });
   // The process needs to restart to reconnect cleanly to the replaced db —
-  // Docker/nssm/systemd bring it back up on their own (restart:unless-stopped /
-  // default nssm / Restart=on-failure, all of which cover exit code 1).
+  // Docker/RackTempService/systemd bring it back up on their own (restart:unless-stopped /
+  // always / Restart=on-failure, all of which cover exit code 1).
   setTimeout(() => process.exit(1), 500);
 }));
 

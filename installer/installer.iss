@@ -1,5 +1,5 @@
 ; RackTemp for Windows — installer.
-; Ships a portable Node.js runtime + the built app + nssm.exe, installs
+; Ships a portable Node.js runtime + the built app + the service exe, installs
 ; RackTemp as a Windows Service (LocalSystem, auto-start), and keeps its
 ; SQLite database in %ProgramData%\RackTemp\data so it survives reinstalls
 ; and version upgrades untouched.
@@ -63,10 +63,15 @@ Name: "autostart"; Description: "Start RackTemp (window/tray) automatically when
 
 [Files]
 Source: "{#StagedApp}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; .env has to exist before [Run] starts the service, and ssPostInstall comes
 ; after [Run], so it's written here.
-Source: "start-service.cmd"; DestDir: "{app}\backend"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
+Source: "racktemp.ico"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: WriteEnvFileIfMissing
+
+; Up to 1.0.9 the service ran through nssm, and the tray on another .NET version.
+[InstallDelete]
+Type: files; Name: "{app}\nssm.exe"
+Type: files; Name: "{app}\backend\start-service.cmd"
+Type: filesandordirs; Name: "{app}\tray"
 
 ; Permissions are set in LockDownDataFolder: the Permissions parameter can only
 ; add access, not take away what a folder inherits or already has.
@@ -85,24 +90,17 @@ Name: "{group}\Uninstall RackTemp"; Filename: "{uninstallexe}"; IconFilename: "{
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RackTemp"; ValueData: """{app}\tray\RackTempTray.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\nssm.exe"; Parameters: "install RackTemp cmd.exe"; Flags: runhidden; StatusMsg: "Registering the Windows service..."
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppDirectory ""{app}\backend"""; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppParameters ""/c start-service.cmd"""; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp DisplayName ""RackTemp"""; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Description ""RackTemp - rack temperature/humidity monitor (http://localhost:7431)"""; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp Start SERVICE_AUTO_START"; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStdout ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "set RackTemp AppStderr ""{commonappdata}\RackTemp\service.log"""; Flags: runhidden
 ; netsh adds a second identical rule on every upgrade unless the old one goes first.
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""RackTemp"" dir=in action=allow protocol=TCP localport=7431"; Flags: runhidden
-Filename: "{app}\nssm.exe"; Parameters: "start RackTemp"; Flags: runhidden; StatusMsg: "Starting the RackTemp service..."
+Filename: "{sys}\sc.exe"; Parameters: "start RackTemp"; Flags: runhidden; StatusMsg: "Starting the RackTemp service..."; BeforeInstall: RegisterService
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile '{tmp}\MicrosoftEdgeWebView2Setup.exe'; Start-Process -FilePath '{tmp}\MicrosoftEdgeWebView2Setup.exe' -ArgumentList '/silent /install' -Wait"""; StatusMsg: "Installing Microsoft Edge WebView2 (needed by the RackTemp window)..."; Flags: runhidden; Check: WebView2Missing
 Filename: "{app}\tray\RackTempTray.exe"; Description: "Start RackTemp"; Flags: postinstall skipifsilent nowait
 
 [UninstallRun]
-Filename: "{app}\nssm.exe"; Parameters: "stop RackTemp"; Flags: runhidden; RunOnceId: "StopRackTemp"
-Filename: "{app}\nssm.exe"; Parameters: "remove RackTemp confirm"; Flags: runhidden; RunOnceId: "RemoveRackTemp"
+; Same RunOnceId as the nssm entries of 1.0.9 and older, so these replace them.
+Filename: "{sys}\net.exe"; Parameters: "stop RackTemp"; Flags: runhidden; RunOnceId: "StopRackTemp"
+Filename: "{sys}\sc.exe"; Parameters: "delete RackTemp"; Flags: runhidden; RunOnceId: "RemoveRackTemp"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""RackTemp"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 
 ; backend\.env is written dynamically during install (WriteEnvFileIfMissing
@@ -120,6 +118,7 @@ var
   ServiceStoppedBySetup: Boolean;
   PermissionsFailed: Boolean;
   LinksFound: String;
+  ServiceFailed: Boolean;
 
 // The tray window hides instead of closing when asked nicely (see
 // OnFormClosing in MainForm.cs), so it has to be ended with /F. /T also ends
@@ -166,7 +165,8 @@ begin
   Result := False;
   for I := 1 to 60 do
   begin
-    if IsFileFree(ExpandConstant('{app}\nssm.exe')) and
+    if IsFileFree(ExpandConstant('{app}\nssm.exe')) and // 1.0.9 and older
+       IsFileFree(ExpandConstant('{app}\service\RackTempService.exe')) and
        IsFileFree(ExpandConstant('{app}\node\node.exe')) and
        IsFileFree(ExpandConstant('{app}\tray\RackTempTray.exe')) then
     begin
@@ -177,7 +177,7 @@ begin
   end;
 end;
 
-// Installing over a running RackTemp can't replace nssm.exe, node.exe or the
+// Installing over a running RackTemp can't replace the service, node.exe or the
 // tray: stop them first. The [Run] section starts the service again.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
@@ -199,20 +199,47 @@ begin
     Exec(ExpandConstant('{sys}\net.exe'), 'start RackTemp', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-function Icacls(const Params: String): Boolean;
+// Runs one of Windows' own tools. Its output ends up in the setup log.
+function RunSystemTool(const Name, Params: String): Boolean;
 var
   ResultCode: Integer;
 begin
-  // The output of icacls ends up in the setup log.
   try
-    Result := ExecAndLogOutput(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, nil)
+    Result := ExecAndLogOutput(ExpandConstant('{sys}\') + Name, Params, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, nil)
       and (ResultCode = 0);
   except
     Log(GetExceptionMessage);
     Result := False;
   end;
   if not Result then
-    Log('icacls failed (exit code ' + IntToStr(ResultCode) + '): ' + Params);
+    Log(Name + ' failed (exit code ' + IntToStr(ResultCode) + '): ' + Params);
+end;
+
+function Icacls(const Params: String): Boolean;
+begin
+  Result := RunSystemTool('icacls.exe', Params);
+end;
+
+// Creates the service, or points an existing one to this version. It isn't
+// deleted and created again: Windows refuses that while anything, such as an
+// open Services window, still has it open.
+procedure RegisterService;
+var
+  Key, Action: String;
+begin
+  Key := 'SYSTEM\CurrentControlSet\Services\RackTemp';
+  if RegKeyExists(HKLM, Key) then
+    Action := 'config'
+  else
+    Action := 'create';
+  // Quotes inside the quotes: the path stored for the service needs its own.
+  if not RunSystemTool('sc.exe', Action + ' RackTemp binPath= "\"' + ExpandConstant('{app}\service\RackTempService.exe') + '\"" start= auto DisplayName= "RackTemp"') then
+    ServiceFailed := True;
+  RunSystemTool('sc.exe', 'description RackTemp "RackTemp - rack temperature/humidity monitor (https://localhost:7431)"');
+  // The service restarts the app by itself; this covers the service's own process.
+  RunSystemTool('sc.exe', 'failure RackTemp reset= 86400 actions= restart/5000/restart/30000/restart/60000');
+  // nssm's settings.
+  RegDeleteKeyIncludingSubkeys(HKLM, Key + '\Parameters');
 end;
 
 function IsLink(const Path: String): Boolean;
@@ -359,6 +386,9 @@ begin
     if PermissionsFailed then
       SuppressibleMsgBox('RackTemp is installed, but the permissions of its data could not be restricted: other users of this PC may be able to read ' + ExpandConstant('{commonappdata}') + '\RackTemp.',
         mbError, MB_OK, IDOK);
+    if ServiceFailed then
+      SuppressibleMsgBox('RackTemp is installed, but its Windows service could not be registered. Restart Windows and run this setup again.',
+        mbError, MB_OK, IDOK);
     if LinksFound <> '' then
       SuppressibleMsgBox('These items in the RackTemp data folder are links to somewhere else. Their target was not touched. If you did not create them, delete them:' + #13#10 + LinksFound,
         mbInformation, MB_OK, IDOK);
@@ -372,10 +402,10 @@ function InitializeUninstall(): Boolean;
 begin
   Result := True;
   DeleteDataOnUninstall := False;
-  if MsgBox('Do you want to keep the data (readings, sensors, thresholds, login) in ' + ExpandConstant('{commonappdata}') + '\RackTemp\data ?' + #13#10 + #13#10 +
+  if SuppressibleMsgBox('Do you want to keep the data (readings, sensors, thresholds, login) in ' + ExpandConstant('{commonappdata}') + '\RackTemp\data ?' + #13#10 + #13#10 +
      'Yes = keep the data (recommended, useful if you reinstall later).' + #13#10 +
      'No = delete everything along with the program.',
-     mbConfirmation, MB_YESNO) = IDNO then
+     mbConfirmation, MB_YESNO, IDYES) = IDNO then
   begin
     DeleteDataOnUninstall := True;
   end;

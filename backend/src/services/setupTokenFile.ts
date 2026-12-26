@@ -10,7 +10,7 @@ import { resolveDataDir } from "./dbPath";
 // balloon notification with the token — see windows-tray/RackTempTray.
 //
 // On Windows the data directory is closed to normal users, but the tray app
-// runs as one: installer/start-service.cmd sets SETUP_TOKEN_DIR to a separate
+// runs as one: windows-tray/RackTempService sets SETUP_TOKEN_DIR to a separate
 // directory they can read, which holds nothing but this file.
 function tokenFilePath(): string {
   return path.join(process.env.SETUP_TOKEN_DIR || resolveDataDir(), "SETUP-TOKEN.txt");
