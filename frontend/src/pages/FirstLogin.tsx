@@ -118,10 +118,10 @@ export default function FirstLogin() {
             First login
           </div>
           <p className="subtitle">
-            Choose your final username and password to continue. You'll also need the setup token printed in
-            the server logs when it started — <code>docker compose logs</code> (Docker/Portainer),{" "}
-            <code>journalctl -u racktemp</code> (Linux), or <code>C:\ProgramData\RackTemp\service.log</code>{" "}
-            (Windows).
+            Choose your final username and password to continue. You'll also need the setup token. On
+            Windows, right-click the RackTemp icon near the clock and choose <strong>Copy setup token</strong>.
+            Otherwise it's in the server logs: <code>docker compose logs</code> (Docker/Portainer) or{" "}
+            <code>journalctl -u racktemp</code> (Linux).
           </p>
           <label>
             Setup token
@@ -130,7 +130,7 @@ export default function FirstLogin() {
               onChange={(e) => setBootstrapToken(e.target.value)}
               autoFocus
               required
-              placeholder="printed in the server logs at startup"
+              placeholder="see above where to find it"
             />
           </label>
           <label>
@@ -174,9 +174,9 @@ export default function FirstLogin() {
           <p className="subtitle">
             Upload a <code>.sqlite</code> file downloaded from Settings → Backup on another RackTemp
             installation. Username and password will be those from the backup, not admin/admin. You'll also
-            need the setup token printed in the server logs when it started —{" "}
-            <code>docker compose logs</code> (Docker/Portainer), <code>journalctl -u racktemp</code> (Linux),
-            or <code>C:\ProgramData\RackTemp\service.log</code> (Windows).
+            need the setup token. On Windows, right-click the RackTemp icon near the clock and choose{" "}
+            <strong>Copy setup token</strong>. Otherwise it's in the server logs:{" "}
+            <code>docker compose logs</code> (Docker/Portainer) or <code>journalctl -u racktemp</code> (Linux).
           </p>
           <label>
             Setup token
@@ -184,7 +184,7 @@ export default function FirstLogin() {
               value={restoreBootstrapToken}
               onChange={(e) => setRestoreBootstrapToken(e.target.value)}
               required
-              placeholder="printed in the server logs at startup"
+              placeholder="see above where to find it"
             />
           </label>
           <label>
